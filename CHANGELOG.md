@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-05
+
 ### Fixed
 - The "Settings" menu item could be rendered disabled by SwiftBar; it now carries an explicit no-op action.
 - English label for an unset average buy price.
@@ -27,5 +29,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - HTTPS-only, size-capped `curl` requests; no shell invocation.
 - Validation of tickers and sanitization of icons/currency codes in menu output and AppleScript.
 
-[Unreleased]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/rQC2Qm7p7U/swiftbar-prices/releases/tag/v1.0.0
