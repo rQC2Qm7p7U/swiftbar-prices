@@ -1,0 +1,14 @@
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "S"]
+ignore = [
+  "S603", "S607",  # subprocess is called with fixed argument lists, never a shell
+  "E731",          # small lambda helper in the menu renderer
+  "UP022", "UP015",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S108"]

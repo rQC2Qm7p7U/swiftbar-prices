@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-05
+
+### Added
+- Compact menu bar with per-ticker icons, optional 🟢/🔴 indicator and total portfolio value.
+- Positions, average buy price, profit/loss, weekly/monthly/yearly change, distance from 52-week high.
+- Dividend tracking (last payment, estimated next date, trailing yield, projected income).
+- Notifications with selectable sound: daily moves, one-shot price levels, new dividends.
+- Market state with pre/post-market price for stocks and ETFs.
+- Per-ticker refresh intervals, failure back-off, offline indicator and cached fallback.
+- Full settings UI in the dropdown menu, including adding and removing tickers.
+- English and Russian interface (automatic by system language, selectable in settings).
+
+### Security
+- Owner-only (`0600`) config and cache files.
+- HTTPS-only, size-capped `curl` requests; no shell invocation.
+- Validation of tickers and sanitization of icons/currency codes in menu output and AppleScript.
+
+[Unreleased]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/rQC2Qm7p7U/swiftbar-prices/releases/tag/v1.0.0
