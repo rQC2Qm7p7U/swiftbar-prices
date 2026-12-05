@@ -95,7 +95,8 @@ RU = {
     "Notification sound": "Звук уведомлений", "No sound": "Без звука",
     "Language": "Язык", "Auto (system)": "Авто (как в системе)",
     "Quantity: {v} …": "Количество: {v} …", "not set": "не задано",
-    "Average buy price: {v} …": "Средняя цена покупки: {v} …", "not set (price)": "не задана",
+    "Average buy price: {v} …": "Средняя цена покупки: {v} …",
+    "Average buy price: not set …": "Средняя цена покупки: не задана …",
     "Icon: {icon} …": "Значок: {icon} …", "Show in the bar": "Показывать в баре",
     "Price alerts": "Уведомления по цене", "Remove level {price}": "Удалить уровень {price}",
     "Add level …": "Добавить уровень …", "Refresh interval": "Обновлять",
@@ -756,7 +757,8 @@ def render():
 
     # --- settings ---
     print("---")
-    print(tr("⚙︎ Settings"))
+    # the parent item gets an explicit no-op action so SwiftBar always renders it as enabled
+    print(f"{tr('⚙︎ Settings')} | bash=/usr/bin/true terminal=false")
 
     def chk(on):
         return " checked=true" if on else ""
@@ -781,10 +783,11 @@ def render():
     for t in conf["tickers"]:
         sym, e = t["sym"], entry_of(t)
         qty = fmt_qty(t["qty"]) if t["qty"] else tr("not set")
-        cost = fmt_price(t["cost"]) if t["cost"] else tr("not set (price)")
+        cost_label = (tr("Average buy price: {v} …", v=fmt_price(t["cost"])) if t["cost"]
+                      else tr("Average buy price: not set …"))
         print(f"--{t['icon']} {sym}")
         print(f"----{tr('Quantity: {v} …', v=qty)} | {act('set_qty', sym)}")
-        print(f"----{tr('Average buy price: {v} …', v=cost)} | {act('set_cost', sym)}")
+        print(f"----{cost_label} | {act('set_cost', sym)}")
         print(f"----{tr('Icon: {icon} …', icon=t['icon'])} | {act('set_icon', sym)}")
         print(f"----{tr('Show in the bar')} | {act('toggle_bar', sym)}" + chk(t["bar"]))
         print("----" + tr("Price alerts"))

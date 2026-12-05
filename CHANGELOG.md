@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- The "Settings" menu item could be rendered disabled by SwiftBar; it now carries an explicit no-op action.
+- English label for an unset average buy price.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added
