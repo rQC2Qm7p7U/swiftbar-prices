@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # <xbar.title>Prices: QQQI, BTC and more</xbar.title>
-# <xbar.version>v1.1.1</xbar.version>
+# <xbar.version>v1.2.0</xbar.version>
 # <xbar.desc>Stock, ETF and crypto prices in the menu bar: portfolio, P/L, dividends, alerts and settings</xbar.desc>
 # <xbar.dependencies>python3, curl</xbar.dependencies>
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
@@ -20,7 +20,7 @@ import time
 import urllib.parse
 from datetime import datetime
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config", "swiftbar_prices.json")
@@ -104,10 +104,9 @@ RU = {
     "Auto (crypto — 1 min, stocks/ETFs — 1 hour)": "Авто (крипто — 1 мин, акции/ETF — 1 час)",
     "Every {name}": "Раз в {name}", "Remove from list": "Удалить из списка",
     "Change ticker …": "Сменить тикер …",
-    "Decimal point in the bar: {v}": "Десятичная точка в баре: {v}",
-    "◀ Move left (smaller number)": "◀ Сдвинуть влево (число меньше)",
-    "▶ Move right (bigger number)": "▶ Сдвинуть вправо (число больше)",
-    "Auto": "Авто",
+    "Bar price: auto ({v})": "Цена в баре: авто ({v})",
+    "◀ Fewer digits: {v}": "◀ Меньше знаков: {v}",
+    "▶ More digits: {v}": "▶ Больше знаков: {v}",
     "Add ticker …": "Добавить тикер …", "Refresh now": "Обновить сейчас",
     # notifications
     "Price {price} (threshold {th}%)": "Цена {price} (порог {th}%)",
@@ -187,10 +186,9 @@ SR = {
     "Auto (crypto — 1 min, stocks/ETFs — 1 hour)": "Automatski (kripto — 1 min, akcije/ETF — 1 sat)",
     "Every {name}": "Interval: {name}", "Remove from list": "Ukloni sa liste",
     "Change ticker …": "Promeni simbol …",
-    "Decimal point in the bar: {v}": "Decimalna tačka u traci menija: {v}",
-    "◀ Move left (smaller number)": "◀ Pomeri ulevo (manji broj)",
-    "▶ Move right (bigger number)": "▶ Pomeri udesno (veći broj)",
-    "Auto": "Automatski",
+    "Bar price: auto ({v})": "Cena u traci: automatski ({v})",
+    "◀ Fewer digits: {v}": "◀ Manje cifara: {v}",
+    "▶ More digits: {v}": "▶ Više cifara: {v}",
     "Add ticker …": "Dodaj simbol …", "Refresh now": "Osveži odmah",
     # notifications
     "Price {price} (threshold {th}%)": "Cena {price} (prag {th}%)",
@@ -272,10 +270,9 @@ RO = {
     "Auto (crypto — 1 min, stocks/ETFs — 1 hour)": "Automat (cripto — 1 min, acțiuni/ETF-uri — 1 oră)",
     "Every {name}": "Interval: {name}", "Remove from list": "Elimină din listă",
     "Change ticker …": "Schimbă simbolul …",
-    "Decimal point in the bar: {v}": "Virgula zecimală în bara de meniu: {v}",
-    "◀ Move left (smaller number)": "◀ Mută la stânga (număr mai mic)",
-    "▶ Move right (bigger number)": "▶ Mută la dreapta (număr mai mare)",
-    "Auto": "Automat",
+    "Bar price: auto ({v})": "Preț în bară: automat ({v})",
+    "◀ Fewer digits: {v}": "◀ Mai puține cifre: {v}",
+    "▶ More digits: {v}": "▶ Mai multe cifre: {v}",
     "Add ticker …": "Adaugă simbol …", "Refresh now": "Actualizează acum",
     # notifications
     "Price {price} (threshold {th}%)": "Preț {price} (prag {th}%)",
@@ -391,6 +388,7 @@ def load_conf():
     for t in conf["tickers"]:
         t.setdefault("cost", 0)
         t.setdefault("alerts", [])
+        t.pop("shift", None)  # leftover of an earlier version of the bar-format setting
         t["icon"] = clean_text(t.get("icon") or t["sym"]) or t["sym"]
     set_lang(conf)
     return conf
@@ -510,19 +508,23 @@ def fmt_bar_price(p):
     return f"{p:,.4f}" if p < 1 else f"{p:,.1f}"
 
 
-def auto_shift(p):
-    """Decimal-point shift that the automatic bar format applies (44900 -> 44.9 means 3)."""
-    return 3 if p >= 10000 else 0
+BAR_MODES = ["k", "int", "full"]   # 44.8k  >  44,767  >  44,767.58
 
 
-def fmt_bar(p, shift=None):
-    """Price for the menu bar. shift=None is automatic; otherwise the point is moved `shift` places left."""
-    if shift is None:
-        return fmt_bar_price(p)
-    v = p / 10 ** shift
-    if v >= 1000:
-        return f"{v:,.0f}"
-    return f"{v:,.4f}" if v < 1 else f"{v:,.1f}"
+def auto_mode(p):
+    """The bar format that the automatic mode corresponds to for this price."""
+    return "k" if p >= 10000 else "int"
+
+
+def fmt_bar(p, mode=None):
+    """Price for the menu bar: None = automatic, "k" = thousands, "int" = no cents, "full" = with cents."""
+    if mode == "k" and p >= 1000:
+        return f"{p / 1000:.1f}k"
+    if mode == "full":
+        return f"{p:,.4f}" if p < 1 else f"{p:,.2f}"
+    if mode in ("k", "int"):
+        return f"{p:,.4f}" if p < 1 else f"{p:,.0f}"
+    return fmt_bar_price(p)
 
 
 def fmt_price(p, cur="USD"):
@@ -662,16 +664,14 @@ def handle(args):
         v = ask(tr("Icon for {sym} (a symbol or short text)", sym=sym), t.get("icon", sym))
         if v and clean_text(v):
             t["icon"] = clean_text(v)
-    elif cmd == "shift" and t:
+    elif cmd == "bar_fmt" and t:
         e = (load_json(CACHE, {}) or {}).get(sym)
         price = e["price"] if isinstance(e, dict) and "price" in e else 0
-        cur_shift = t.get("shift")
         if args[2] == "auto":
-            t["shift"] = None
+            t["fmt"] = None
         else:
-            if cur_shift is None:
-                cur_shift = auto_shift(price)
-            t["shift"] = max(-6, min(8, cur_shift + int(args[2])))
+            now = t.get("fmt") if t.get("fmt") in BAR_MODES else auto_mode(price)
+            t["fmt"] = BAR_MODES[max(0, min(len(BAR_MODES) - 1, BAR_MODES.index(now) + int(args[2])))]
     elif cmd == "toggle_bar" and t:
         t["bar"] = not t["bar"]
     elif cmd == "set_interval" and t:
@@ -885,7 +885,7 @@ def render():
                     head = dot
                 else:
                     head = f"{dot} {t['icon']}"
-                parts.append(f"{head} {stale}{fmt_bar(e['price'], t.get('shift'))}")
+                parts.append(f"{head} {stale}{fmt_bar(e['price'], t.get('fmt'))}")
         if conf["show_total"] and total > 0:
             mark = "~" if any(net_stale(t) for t in conf["tickers"] if t["qty"] > 0) else ""
             parts.append(f"Σ {mark}{fmt_compact(total)}")
@@ -1009,12 +1009,18 @@ def render():
         print(f"----{cost_label} | {act('set_cost', sym)}")
         print(f"----{tr('Icon: {icon} …', icon=t['icon'])} | {act('set_icon', sym)}")
         print(f"----{tr('Show in the bar')} | {act('toggle_bar', sym)}" + chk(t["bar"]))
-        shift = t.get("shift")
-        sample = fmt_bar(e["price"], shift) if e else "—"
-        print("----" + tr("Decimal point in the bar: {v}", v=sample))
-        print(f"------{tr('◀ Move left (smaller number)')} | {act('shift', sym, 1)}")
-        print(f"------{tr('▶ Move right (bigger number)')} | {act('shift', sym, -1)}")
-        print(f"------{tr('Auto')} | {act('shift', sym, 'auto')}" + chk(shift is None))
+        mode = t.get("fmt") if t.get("fmt") in BAR_MODES else None
+        # flat items (no nested submenu) so every click stays available after the menu refreshes
+        base = (mode or auto_mode(e["price"])) if e else "int"
+        i = BAR_MODES.index(base)
+
+        def pv(d):
+            return fmt_bar(e["price"], BAR_MODES[max(0, min(len(BAR_MODES) - 1, i + d))]) if e else "—"
+
+        print(f"----{tr('◀ Fewer digits: {v}', v=pv(-1))} | {act('bar_fmt', sym, -1)}")
+        print(f"----{tr('▶ More digits: {v}', v=pv(1))} | {act('bar_fmt', sym, 1)}")
+        print(f"----{tr('Bar price: auto ({v})', v=fmt_bar(e['price']) if e else '—')} | {act('bar_fmt', sym, 'auto')}"
+              + chk(mode is None))
         print("----" + tr("Price alerts"))
         for i, al in enumerate(t["alerts"]):
             print(f"------{tr('Remove level {price}', price=fmt_price(al['price']))} | {act('del_alert', sym, i)}")

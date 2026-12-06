@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
+### Added
+- "Change ticker …" in each ticker's settings replaces a ticker in place.
+- Per-ticker bar price format: thousands (`44.8k`), no cents (`44,767`) or with cents (`44,766.58`), stepped with ◀ / ▶ in the ticker's settings; "auto" keeps the previous behavior.
+
+### Changed
+- Newly added tickers are shown in the menu bar right away.
+
+### Fixed
+- Removing every ticker no longer brings back QQQI and BTC-USD; they are only the defaults of a first run.
+
 ## [1.1.1] - 2026-12-06
 
 ### Changed
