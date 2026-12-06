@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-06
+
 ### Changed
 - Internal: menu commands are separate registered functions instead of one long `if/elif` chain; the repeated
   "ask for a number" dialog logic is shared. A negative quantity or cost is now rejected instead of being set to 0.

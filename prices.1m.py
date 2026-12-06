@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # <xbar.title>Prices: QQQI, BTC and more</xbar.title>
-# <xbar.version>v1.4.1</xbar.version>
+# <xbar.version>v1.4.2</xbar.version>
 # <xbar.desc>Stock, ETF and crypto prices in the menu bar: portfolio, P/L, dividends, alerts and settings</xbar.desc>
 # <xbar.dependencies>python3, curl</xbar.dependencies>
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, Callable, TypedDict, cast
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config", "swiftbar_prices.json")
