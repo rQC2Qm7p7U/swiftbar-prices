@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_plugin import live_chart, load_plugin
+from test_plugin import hist_chart, live_chart, load_plugin
 
 
 def ticker(sym, qty=0, cost=0):
@@ -132,6 +132,64 @@ class CurrencyTests(unittest.TestCase):
         for bad in ({"rate": "1.1"}, {"rate": 0}, {"rate": float("nan")}, {"rate": -1}, {}, None):
             run.fx["EUR"] = bad
             self.assertIsNone(run.usd_rate("EUR"), msg=repr(bad))
+
+
+class SubunitTests(unittest.TestCase):
+    """London quotes are in pence (GBp), Johannesburg in cents (ZAc), Tel Aviv in agorot (ILA): 100 per main unit."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.pm = load_plugin(self._tmp.name)
+
+    def fetch(self, currency):
+        with mock.patch.object(self.pm, "get_chart", return_value=live_chart(1250.0, 1200.0, currency=currency)):
+            return self.pm.fetch("VOD.L")
+
+    def test_subunit_prices_are_converted_to_the_main_currency(self):
+        for raw, cur in (("GBp", "GBP"), ("GBX", "GBP"), ("ZAc", "ZAR"), ("ILA", "ILS")):
+            e = self.fetch(raw)
+            self.assertEqual((e["cur"], e["price"], e["prev"]), (cur, 12.5, 12.0), msg=raw)
+            self.assertAlmostEqual(e["pct"], 50 / 1200 * 100)  # the daily change does not depend on the unit
+
+    def test_main_currencies_are_untouched(self):
+        for raw, cur in (("USD", "USD"), ("EUR", "EUR"), ("GBP", "GBP"), (None, "USD"), ("???", "USD")):
+            e = self.fetch(raw)
+            self.assertEqual((e["cur"], e["price"]), (cur, 1250.0), msg=raw)
+
+    def test_extended_hours_price_is_converted_too(self):
+        chart = live_chart(1250.0, 1200.0, currency="GBp", state="post")
+        chart["indicators"]["quote"][0]["close"] = [1240.0, 1260.0]
+        with mock.patch.object(self.pm, "get_chart", return_value=chart):
+            self.assertEqual(self.pm.fetch("VOD.L")["ext"], 12.6)
+
+    def test_history_is_converted_with_the_price(self):
+        res = hist_chart()
+        res["meta"] = {"currency": "GBp"}
+        with mock.patch.object(self.pm, "get_chart", return_value=res):
+            h = self.pm.fetch_hist("VOD.L")
+        self.assertEqual((h["w"], h["m"], h["y"], h["hi"]), (1.0, 1.0, 1.0, 1.2))
+        self.assertEqual({d[1] for d in h["divs"]}, {0.005})
+        with mock.patch.object(self.pm, "get_chart", return_value=hist_chart()):  # no meta: unchanged
+            self.assertEqual(self.pm.fetch_hist("X")["hi"], 120.0)
+
+    def test_pence_position_counts_in_the_total_in_pounds(self):
+        def chart(symbol, params):
+            if "range=1y" in params:
+                raise self.pm.FetchError("no history")
+            return live_chart(1.25, 1.2) if symbol == "GBPUSD=X" else live_chart(1000.0, 1000.0, currency="GBp")
+
+        self.pm.save_json(self.pm.CONF, {"tickers": [ticker("VOD.L", qty=10)], "lang": "en", "alerts": False})
+        buf = io.StringIO()
+        with (
+            mock.patch.object(self.pm, "get_chart", side_effect=chart),
+            mock.patch.object(self.pm, "fetch_latest_tag", return_value=None),
+            contextlib.redirect_stdout(buf),
+        ):
+            self.pm.render()
+        text = buf.getvalue()
+        self.assertIn("Σ Total: $125.00", text)  # 10 x 1000p = GBP 100 = USD 125
+        self.assertIn("£10.00", text)
 
 
 if __name__ == "__main__":

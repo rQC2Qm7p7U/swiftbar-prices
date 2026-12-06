@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- Quotes in a subunit (London pence `GBp`/`GBX`, South African cents `ZAc`, Israeli agorot `ILA`) were treated as
+  US dollars, so a share at 1250p showed as `$1,250.00`. Prices, the extended-hours price, the 52-week high, the
+  period changes and dividends are now converted to pounds, rand or shekels. Alert levels for such tickers are
+  entered in the main unit (e.g. 12.5 for 1250p). Cached yearly data of such tickers is corrected within 6 hours.
+
 ### Changed
 - The portfolio total, its daily change and P/L now include positions priced in other currencies, converted to USD at
   the latest Yahoo exchange rate (refreshed hourly, last known rate kept if a refresh fails). Before, such positions

@@ -493,6 +493,17 @@ def clean_currency(c: Any) -> str:
     return c if isinstance(c, str) and re.fullmatch(r"[A-Z]{3}", c) else "USD"
 
 
+# Yahoo quotes some exchanges in a hundredth of the main unit: pence (London), South African cents, Israeli agorot.
+SUBUNITS = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
+
+
+def currency_of(raw: Any) -> tuple[str, int]:
+    """(ISO currency, divisor) for a currency as Yahoo reports it: prices in a subunit are divided by 100."""
+    if isinstance(raw, str) and raw in SUBUNITS:
+        return SUBUNITS[raw], 100
+    return clean_currency(raw), 1
+
+
 # ---------- logging ----------
 def log(msg: str, exc: bool = False, verbose: bool = False) -> None:
     """Append a line to the log file (with the current traceback if `exc`). `verbose` messages, such as expected
@@ -690,6 +701,7 @@ def fetch(symbol: str) -> Entry:
         prev = meta.get("chartPreviousClose") or meta.get("previousClose") or price
         if not (is_num(price) and price > 0 and is_num(prev)):  # json.loads also accepts NaN and Infinity
             raise ValueError("invalid price")
+        cur, div = currency_of(meta.get("currency"))
         kind = "crypto" if meta.get("instrumentType") == "CRYPTOCURRENCY" else "stock"
         now = time.time()
         state, ext = "24/7", None
@@ -701,15 +713,15 @@ def fetch(symbol: str) -> Entry:
                     state = name
             if state in ("pre", "post"):
                 closes = [x for x in res["indicators"]["quote"][0].get("close", []) if is_num(x)]
-                ext = closes[-1] if closes else None
+                ext = closes[-1] / div if closes else None
         return {
-            "price": price,
-            "prev": prev,
+            "price": price / div,
+            "prev": prev / div,
             "pct": (price - prev) / prev * 100 if prev else 0.0,
             "kind": kind,
             "state": state,
             "ext": ext,
-            "cur": clean_currency(meta.get("currency")),
+            "cur": cur,
             "ts": now,
         }
     except Exception as e:
@@ -734,13 +746,15 @@ def fetch_hist(symbol: str) -> Hist:
                 return pairs[0][1]
             return None
 
+        div = currency_of((res.get("meta") or {}).get("currency"))[1]
         raw_divs = (res.get("events", {}).get("dividends", {}) or {}).values()
-        divs = sorted([d["date"], d["amount"]] for d in raw_divs)
+        divs = sorted([d["date"], d["amount"] / div] for d in raw_divs)
+        scaled = lambda v: v / div if v is not None else None
         return {
-            "w": ref(7),
-            "m": ref(30),
-            "y": ref(365, 340),
-            "hi": max([h for h in highs if is_num(h)] or [0]) or None,
+            "w": scaled(ref(7)),
+            "m": scaled(ref(30)),
+            "y": scaled(ref(365, 340)),
+            "hi": scaled(max([h for h in highs if is_num(h)] or [0]) or None),
             "divs": divs,
             "ts": now,
         }
