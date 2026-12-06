@@ -488,6 +488,7 @@ class RenderTests(unittest.TestCase):
         self.home = self._tmp.name
         self.pm = load_plugin(self.home)
         self.notes = []
+        self.notify_orig = self.pm.notify
         for name, value in (("notify", lambda *a: self.notes.append(a)), ("play_sound", lambda *a: None)):
             patcher = mock.patch.object(self.pm, name, value)
             patcher.start()
@@ -676,6 +677,14 @@ class RenderTests(unittest.TestCase):
         left = json.loads(Path(self.pm.CONF).read_text())["tickers"][0]["alerts"]
         self.assertEqual(left, [{"dir": "above", "price": 99}])
 
+    def test_configured_sound_is_passed_to_notifications(self):
+        self.write_conf(sound="Ping")
+        conf = json.loads(Path(self.pm.CONF).read_text())
+        conf["tickers"][0]["alerts"] = [{"dir": "above", "price": 45}]
+        Path(self.pm.CONF).write_text(json.dumps(conf))
+        self.render()
+        self.assertEqual([n[2] for n in self.notes], ["Ping"])
+
     def test_alert_direction_resolved_from_current_price(self):
         self.write_conf()
         conf = json.loads(Path(self.pm.CONF).read_text())
@@ -731,6 +740,23 @@ class RenderTests(unittest.TestCase):
         for lang in ("en", "ru", "sr", "ro"):
             self.write_conf(lang=lang)
             self.assertIn("--🌐 Language", self.render(), lang)
+
+    def test_translations_keep_the_placeholders_of_the_english_text(self):
+        import string
+
+        def fields(text):
+            return sorted(name for _, name, _, _ in string.Formatter().parse(text) if name is not None)
+
+        for lang, table in (("ru", self.pm.RU), ("sr", self.pm.SR), ("ro", self.pm.RO)):
+            for key, value in table.items():
+                self.assertEqual(fields(value), fields(key), f"{lang}: {key!r}")
+
+    def test_notification_sound_comes_from_the_config(self):
+        pm = self.pm
+        with mock.patch.object(pm, "notify", self.notify_orig), mock.patch.object(pm.subprocess, "run"):
+            with mock.patch.object(pm, "play_sound") as play:
+                pm.notify("t", "x", "Ping")
+                play.assert_called_once_with("Ping")
 
     def test_translations_cover_the_same_keys(self):
         for table in (self.pm.SR, self.pm.RO):

@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- Internal: `render()` is split into small functions; the notification sound is passed in instead of re-reading the config.
+
 ## [1.4.0] - 2026-12-06
 
 ### Changed

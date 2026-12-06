@@ -857,19 +857,16 @@ def play_sound(name):
         )
 
 
-def notify(title, text):
+def notify(title, text, sound=None):
     subprocess.run(
         ["/usr/bin/osascript", "-e", f'display notification "{esc(text)}" with title "{esc(title)}"'],
         capture_output=True,
     )
-    play_sound(load_conf().get("sound"))
+    play_sound(sound)
 
 
 def find(conf, sym):
-    for t in conf["tickers"]:
-        if t["sym"] == sym:
-            return t
-    return None
+    return next((t for t in conf["tickers"] if t["sym"] == sym), None)
 
 
 def parse_num(s):
@@ -1175,6 +1172,10 @@ def check_update(r):
 
 def send_notifications(r):
     conf = r.conf
+
+    def alert(title, text):
+        notify(title, text, conf.get("sound"))
+
     stored = r.cache.get("_alerts")
     today = datetime.now().strftime("%Y-%m-%d")
     r.alerts = {k: v for k, v in (stored if isinstance(stored, dict) else {}).items() if v == today}
@@ -1187,7 +1188,7 @@ def send_notifications(r):
             key = f"{t['sym']}|{'up' if e['pct'] > 0 else 'down'}"
             if key not in r.alerts:
                 r.alerts[key] = today
-                notify(
+                alert(
                     f"{t['icon']} {t['sym']} {'▲' if e['pct'] > 0 else '▼'} {abs(e['pct']):.2f}%",
                     tr(
                         "Price {price} (threshold {th}%)",
@@ -1204,7 +1205,7 @@ def send_notifications(r):
                 r.conf_dirty = True
             hit = e["price"] >= al["price"] if al["dir"] == "above" else e["price"] <= al["price"]
             if hit:
-                notify(
+                alert(
                     tr(
                         "{icon} {sym} reached {price}",
                         icon=t["icon"],
@@ -1221,7 +1222,7 @@ def send_notifications(r):
     if conf["div_alerts"]:
         for t, d in r.new_divs:
             extra = tr(" · ≈ {v} on your position", v=fmt_price(d[1] * t["qty"])) if t["qty"] > 0 else ""
-            notify(
+            alert(
                 tr("{icon} {sym}: new dividend", icon=t["icon"], sym=t["sym"]),
                 tr("{amt} per share{extra}", amt=fmt_price(d[1]), extra=extra),
             )
