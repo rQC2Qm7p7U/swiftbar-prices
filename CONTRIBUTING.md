@@ -6,7 +6,7 @@ Thanks for your interest! Bug reports, ideas and pull requests are welcome.
 
 1. Fork and clone the repository.
 2. Run the tests: `python3 -m unittest discover -s tests -v` (no dependencies needed).
-3. Lint: `pip install ruff && ruff check .`
+3. Lint and format: `pip install ruff && ruff check . && ruff format .`
 4. To try changes in SwiftBar, run `./install.sh` and refresh the plugin.
 
 ## Guidelines

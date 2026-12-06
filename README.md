@@ -153,7 +153,7 @@ delayed, incomplete or wrong. Use at your own risk. Not affiliated with Yahoo or
 
 ```sh
 python3 -m unittest discover -s tests -v    # no third-party dependencies
-pip install ruff && ruff check .
+pip install ruff && ruff check . && ruff format --check .
 ```
 
 Contributions are welcome - see [CONTRIBUTING.md](CONTRIBUTING.md) and the

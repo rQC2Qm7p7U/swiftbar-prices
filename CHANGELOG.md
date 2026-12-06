@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- Prices and history are requested concurrently, so many tickers no longer add up their timeouts.
+- Without a network the plugin no longer retries the second Yahoo host.
+- Code is formatted with `ruff format` (CI checks it).
+
+### Fixed
+- Menu clicks and background refreshes no longer overwrite each other's changes to the config and cache
+  (unique temp files, file lock, merge on save).
+- A hand-edited config with wrong value types no longer breaks the menu; malformed menu commands are ignored.
+
 ## [1.3.0] - 2026-12-06
 
 ### Added

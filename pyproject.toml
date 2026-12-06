@@ -2,6 +2,10 @@
 line-length = 120
 target-version = "py39"
 
+[tool.ruff.format]
+# Translation tables are kept compact with `# fmt: off` / `# fmt: on` in the plugin.
+quote-style = "double"
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "UP", "S"]
 ignore = [
