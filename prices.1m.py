@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # <xbar.title>Prices: QQQI, BTC and more</xbar.title>
-# <xbar.version>v1.0.1</xbar.version>
+# <xbar.version>v1.0.2</xbar.version>
 # <xbar.desc>Stock, ETF and crypto prices in the menu bar: portfolio, P/L, dividends, alerts and settings</xbar.desc>
 # <xbar.dependencies>python3, curl</xbar.dependencies>
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
@@ -20,7 +20,7 @@ import time
 import urllib.parse
 from datetime import datetime
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config", "swiftbar_prices.json")
