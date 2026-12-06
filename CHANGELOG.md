@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-06
+
 ### Fixed
 - For tickers priced in another currency, the settings submenu showed the average buy price and the "Remove level"
   entries in dollars, and the buy-price dialog said `$`. They now use the ticker's own currency.
