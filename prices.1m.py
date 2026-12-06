@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # <xbar.title>Prices: QQQI, BTC and more</xbar.title>
-# <xbar.version>v1.2.0</xbar.version>
+# <xbar.version>v1.3.0</xbar.version>
 # <xbar.desc>Stock, ETF and crypto prices in the menu bar: portfolio, P/L, dividends, alerts and settings</xbar.desc>
 # <xbar.dependencies>python3, curl</xbar.dependencies>
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
@@ -11,24 +11,38 @@
 
 """SwiftBar plugin: prices in the macOS menu bar. See README.md for details."""
 
+import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from datetime import datetime
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config", "swiftbar_prices.json")
 CACHE = os.path.join(HOME, ".cache", "swiftbar_prices.json")
+BACKUP = os.path.join(HOME, ".cache", "swiftbar_prices.previous.py")  # previous version, for manual rollback
 SCRIPT = os.path.abspath(__file__)
 HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
 UA = "Mozilla/5.0"  # Yahoo rejects long browser-like User-Agent strings with HTTP 429
 GREEN, RED, GRAY = "#30B94D", "#E5484D", "#8E8E93"
+
+REPO = "rQC2Qm7p7U/swiftbar-prices"
+UPDATE_EVERY = 6 * 3600    # how often to look for a new release
+TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+# Releases are signed offline with this ed25519 key (ssh-keygen -Y sign -n swiftbar-prices); the plugin only
+# installs a downloaded file whose signature verifies against it.
+SIGN_NAMESPACE = "swiftbar-prices"
+SIGN_PRINCIPAL = "release"
+RELEASE_PUBKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHLCyjKuBRVgpCcgVGB3ErHFweeKCNNGnKs/Q0nUc5cl"
+ASSET, ASSET_SIG = "prices.1m.py", "prices.1m.py.sig"
 
 HIST_EVERY = 6 * 3600      # how often to refresh the yearly data and dividends
 FAIL_BACKOFF = 300         # pause after a failed price request
@@ -107,6 +121,14 @@ RU = {
     "Bar price: auto ({v})": "Цена в баре: авто ({v})",
     "◀ Fewer digits: {v}": "◀ Меньше знаков: {v}",
     "▶ More digits: {v}": "▶ Больше знаков: {v}",
+    "Update to {v}? The plugin file will be replaced and reloaded.":
+        "Обновить до {v}? Файл плагина будет заменён и перезагружен.",
+    "Update": "Обновить",
+    "Updated to {v}": "Обновлено до {v}",
+    "Update failed. Try again later or reinstall from github.com/{repo}":
+        "Не удалось обновить. Попробуйте позже или установите заново с github.com/{repo}",
+    "⬆ Update to {v} …": "⬆ Обновить до {v} …",
+    "Version {v}": "Версия {v}",
     "Add ticker …": "Добавить тикер …", "Refresh now": "Обновить сейчас",
     # notifications
     "Price {price} (threshold {th}%)": "Цена {price} (порог {th}%)",
@@ -189,6 +211,14 @@ SR = {
     "Bar price: auto ({v})": "Cena u traci: automatski ({v})",
     "◀ Fewer digits: {v}": "◀ Manje cifara: {v}",
     "▶ More digits: {v}": "▶ Više cifara: {v}",
+    "Update to {v}? The plugin file will be replaced and reloaded.":
+        "Ažurirati na {v}? Datoteka dodatka biće zamenjena i ponovo učitana.",
+    "Update": "Ažuriraj",
+    "Updated to {v}": "Ažurirano na {v}",
+    "Update failed. Try again later or reinstall from github.com/{repo}":
+        "Ažuriranje nije uspelo. Pokušajte kasnije ili instalirajte ponovo sa github.com/{repo}",
+    "⬆ Update to {v} …": "⬆ Ažuriraj na {v} …",
+    "Version {v}": "Verzija {v}",
     "Add ticker …": "Dodaj simbol …", "Refresh now": "Osveži odmah",
     # notifications
     "Price {price} (threshold {th}%)": "Cena {price} (prag {th}%)",
@@ -273,6 +303,14 @@ RO = {
     "Bar price: auto ({v})": "Preț în bară: automat ({v})",
     "◀ Fewer digits: {v}": "◀ Mai puține cifre: {v}",
     "▶ More digits: {v}": "▶ Mai multe cifre: {v}",
+    "Update to {v}? The plugin file will be replaced and reloaded.":
+        "Actualizați la {v}? Fișierul pluginului va fi înlocuit și reîncărcat.",
+    "Update": "Actualizează",
+    "Updated to {v}": "Actualizat la {v}",
+    "Update failed. Try again later or reinstall from github.com/{repo}":
+        "Actualizarea a eșuat. Încercați mai târziu sau reinstalați de pe github.com/{repo}",
+    "⬆ Update to {v} …": "⬆ Actualizează la {v} …",
+    "Version {v}": "Versiunea {v}",
     "Add ticker …": "Adaugă simbol …", "Refresh now": "Actualizează acum",
     # notifications
     "Price {price} (threshold {th}%)": "Preț {price} (prag {th}%)",
@@ -566,6 +604,66 @@ STATE_LABEL = {"open": "Market open", "pre": "Pre-market", "post": "Post-market"
                "closed": "Market closed", "24/7": "Trades 24/7"}
 
 
+# ---------- updates ----------
+def version_tuple(v):
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(v))
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def curl_bytes(url, limit=1000000):
+    cmd = ["/usr/bin/curl", "-s", "-f", "-L", "-m", "10", "--proto", "=https", "--proto-redir", "=https",
+           "--max-filesize", str(limit), "-A", UA, url]
+    return subprocess.run(cmd, capture_output=True, timeout=15, check=True).stdout
+
+
+def fetch_latest_tag():
+    """Tag of the latest GitHub release (e.g. "v1.3.0") if it carries a signed plugin file, else None."""
+    rel = json.loads(curl_bytes(f"https://api.github.com/repos/{REPO}/releases/latest"))
+    tag = rel.get("tag_name")
+    names = {a.get("name") for a in rel.get("assets") or [] if isinstance(a, dict)}
+    ok = isinstance(tag, str) and TAG_RE.match(tag) and {ASSET, ASSET_SIG} <= names
+    return tag if ok else None
+
+
+def verify_signature(data, sig):
+    """True only if `sig` is a valid ssh signature of `data` made by the release key."""
+    with tempfile.TemporaryDirectory() as d:
+        signers, sigfile = os.path.join(d, "signers"), os.path.join(d, "file.sig")
+        with open(signers, "w") as f:
+            f.write(f'{SIGN_PRINCIPAL} namespaces="{SIGN_NAMESPACE}" {RELEASE_PUBKEY}\n')
+        with open(sigfile, "wb") as f:
+            f.write(sig)
+        r = subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", signers, "-I", SIGN_PRINCIPAL,
+                            "-n", SIGN_NAMESPACE, "-s", sigfile], input=data, capture_output=True, timeout=15)
+        return r.returncode == 0
+
+
+def install_release(tag):
+    """Download a release's signed plugin file, verify it and replace this script (keeping a backup copy)."""
+    if not TAG_RE.match(tag):
+        raise ValueError("bad tag")
+    base = f"https://github.com/{REPO}/releases/download/{tag}/"
+    data, sig = curl_bytes(base + ASSET, 5000000), curl_bytes(base + ASSET_SIG, 10000)
+    if not verify_signature(data, sig):  # nothing from the download is parsed or run before this passes
+        raise ValueError("bad signature")
+    code = data.decode("utf-8")
+    ast.parse(code)
+    if not code.startswith("#!/usr/bin/env python3") or f'__version__ = "{tag[1:]}"' not in code:
+        raise ValueError("unexpected file")
+    if version_tuple(tag) <= version_tuple(__version__):
+        raise ValueError("not newer")  # no downgrades, even to a validly signed old release
+    tmp = os.path.join(os.path.dirname(SCRIPT), "." + os.path.basename(SCRIPT) + ".new")  # hidden: SwiftBar skips it
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, 0o755)
+    try:
+        os.makedirs(os.path.dirname(BACKUP), exist_ok=True)  # kept outside the plugin folder: SwiftBar runs files there
+        shutil.copy2(SCRIPT, BACKUP)
+    except OSError:  # noqa: S110 - the backup is a convenience
+        pass
+    os.replace(tmp, SCRIPT)
+
+
 # ---------- actions invoked from the menu ----------
 def esc(s):
     """Escape a value for use inside an AppleScript string literal."""
@@ -725,6 +823,16 @@ def handle(args):
                     cache = load_json(CACHE, {})
                     cache[v] = entry
                     save_json(CACHE, cache)
+    elif cmd == "update":
+        cache = load_json(CACHE, {})
+        tag = (cache.get("_update") or {}).get("tag")
+        if tag and confirm(tr("Update to {v}? The plugin file will be replaced and reloaded.", v=tag), tr("Update")):
+            try:
+                install_release(tag)
+                message(tr("Updated to {v}", v=tag))
+            except Exception:
+                message(tr("Update failed. Try again later or reinstall from github.com/{repo}", repo=REPO))
+        return
     elif cmd == "refresh_now":
         cache = load_json(CACHE, {})
         for e in cache.values():
@@ -733,6 +841,7 @@ def handle(args):
         for e in (cache.get("_hist") or {}).values():
             e["ts"] = 0
         cache["_fail"] = {}
+        cache.pop("_update", None)  # also look for a new release again
         save_json(CACHE, cache)
         return
     save_json(CONF, conf)
@@ -801,6 +910,17 @@ def render():
             hfails.pop(sym, None)
         except FetchError:
             hfails[sym] = now
+
+    # --- new plugin release (at most every 6 hours) ---
+    upd = dict_of(cache, "_update")
+    if now - upd.get("ts", 0) >= UPDATE_EVERY:
+        upd["ts"] = now
+        try:
+            upd["tag"] = fetch_latest_tag()
+        except Exception:  # noqa: S110 - offline or rate-limited: try again next time
+            pass
+    new_tag = upd.get("tag")
+    has_update = bool(new_tag and (version_tuple(new_tag) or ()) > version_tuple(__version__))
 
     # --- notifications ---
     alerts = cache.get("_alerts") if isinstance(cache.get("_alerts"), dict) else {}
@@ -974,6 +1094,8 @@ def render():
 
     # --- settings ---
     print("---")
+    if has_update:
+        print(f"{tr('⬆ Update to {v} …', v=new_tag)} | {act('update')} color={GREEN}")
     # the parent item gets an explicit no-op action so SwiftBar always renders it as enabled
     print(f"{tr('⚙︎ Settings')} | bash=/usr/bin/true terminal=false")
 
@@ -1036,6 +1158,7 @@ def render():
     print("-----")
     print(f"--{tr('Add ticker …')} | {act('add')}")
     print(f"--{tr('Refresh now')} | {act('refresh_now')}")
+    print(f"--{tr('Version {v}', v=__version__)} | href=https://github.com/{REPO}/releases")
 
 
 if __name__ == "__main__":

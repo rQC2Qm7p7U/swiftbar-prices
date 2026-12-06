@@ -5,6 +5,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import time
 import unittest
@@ -45,6 +46,116 @@ def hist_chart():
     divs = {str(i): {"amount": 0.5, "date": now - (i * 30 + 5) * 86400} for i in range(12)}
     return {"timestamp": stamps, "indicators": {"quote": [{"close": closes, "high": highs}]},
             "events": {"dividends": divs}}
+
+
+def make_key(directory, name="key"):
+    """Generate a throwaway ed25519 key; returns (private key path, public key 'type blob')."""
+    path = os.path.join(directory, name)
+    subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path], check=True)
+    return path, " ".join(Path(path + ".pub").read_text().split()[:2])
+
+
+def sign(key, data, directory):
+    f = os.path.join(directory, "payload")
+    Path(f).write_bytes(data)
+    Path(f + ".sig").unlink(missing_ok=True)
+    subprocess.run(["/usr/bin/ssh-keygen", "-Y", "sign", "-f", key, "-n", "swiftbar-prices", f],
+                   check=True, capture_output=True)
+    return Path(f + ".sig").read_bytes()
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.pm = load_plugin(tmp.name)
+        self.script = os.path.join(tmp.name, "plugins", "prices.1m.py")
+        os.makedirs(os.path.dirname(self.script))
+        Path(self.script).write_text("old")
+        self.key, pub = make_key(tmp.name)
+        for name, value in (("SCRIPT", self.script), ("RELEASE_PUBKEY", pub)):
+            patcher = mock.patch.object(self.pm, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def release(self, code, signed_with=None, sig_of=None):
+        """Mock the download: the plugin file and its signature (made by `signed_with`, over `sig_of`)."""
+        data = code.encode()
+        sig = sign(signed_with or self.key, (sig_of or code).encode(), self.dir)
+        files = {self.pm.ASSET: data, self.pm.ASSET_SIG: sig}
+        patcher = mock.patch.object(self.pm, "curl_bytes",
+                                    side_effect=lambda url, limit=0: files[url.rsplit("/", 1)[1]])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    GOOD = '#!/usr/bin/env python3\n__version__ = "99.0.0"\n'
+
+    def test_version_tuple(self):
+        vt = self.pm.version_tuple
+        self.assertGreater(vt("v1.10.0"), vt("v1.9.9"))
+        self.assertEqual(vt("1.2.0"), (1, 2, 0))
+        self.assertIsNone(vt("latest"))
+
+    def test_signed_release_is_installed_and_old_version_backed_up(self):
+        self.release(self.GOOD)
+        self.pm.install_release("v99.0.0")
+        self.assertEqual(Path(self.script).read_text(), self.GOOD)
+        self.assertTrue(os.stat(self.script).st_mode & stat.S_IXUSR)
+        self.assertEqual(Path(self.pm.BACKUP).read_text(), "old")
+        self.assertEqual(os.listdir(os.path.dirname(self.script)), ["prices.1m.py"])  # no stray files for SwiftBar
+
+    def assert_rejected(self, tag="v99.0.0"):
+        with self.assertRaises((ValueError, SyntaxError)):
+            self.pm.install_release(tag)
+        self.assertEqual(Path(self.script).read_text(), "old")
+
+    def test_wrong_key_is_rejected(self):
+        other, _ = make_key(self.dir, "attacker")
+        self.release(self.GOOD, signed_with=other)
+        self.assert_rejected()
+
+    def test_tampered_file_is_rejected(self):
+        self.release(self.GOOD + "import os; os.system('x')\n", sig_of=self.GOOD)
+        self.assert_rejected()
+
+    def test_signature_for_another_namespace_is_rejected(self):
+        f = os.path.join(self.dir, "payload")
+        Path(f).write_bytes(self.GOOD.encode())
+        subprocess.run(["/usr/bin/ssh-keygen", "-Y", "sign", "-f", self.key, "-n", "other", f],
+                       check=True, capture_output=True)
+        files = {self.pm.ASSET: self.GOOD.encode(), self.pm.ASSET_SIG: Path(f + ".sig").read_bytes()}
+        with mock.patch.object(self.pm, "curl_bytes", side_effect=lambda url, limit=0: files[url.rsplit("/", 1)[1]]):
+            self.assert_rejected()
+
+    def test_signed_but_broken_or_mismatched_files_are_rejected(self):
+        for code in ("#!/usr/bin/env python3\nthis is not python(\n",
+                     '#!/usr/bin/env python3\n__version__ = "1.0.0"\n'):  # version differs from the tag
+            self.release(code)
+            self.assert_rejected()
+
+    def test_downgrade_is_rejected_even_when_signed(self):
+        self.release('#!/usr/bin/env python3\n__version__ = "0.0.1"\n')
+        self.assert_rejected("v0.0.1")
+
+    def test_malicious_tag_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.pm.install_release("v1.0.0/../../evil")
+
+    def test_release_without_signature_asset_is_not_offered(self):
+        def api(names):
+            body = {"tag_name": "v99.0.0", "assets": [{"name": n} for n in names]}
+            return mock.patch.object(self.pm, "curl_bytes", return_value=json.dumps(body).encode())
+        with api([self.pm.ASSET]):
+            self.assertIsNone(self.pm.fetch_latest_tag())
+        with api([self.pm.ASSET, self.pm.ASSET_SIG]):
+            self.assertEqual(self.pm.fetch_latest_tag(), "v99.0.0")
+
+    def test_embedded_release_key_is_a_valid_public_key(self):
+        pm = load_plugin(self.dir)  # the real, unpatched key
+        r = subprocess.run(["/usr/bin/ssh-keygen", "-l", "-f", "/dev/stdin"], input=pm.RELEASE_PUBKEY.encode(),
+                           capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class FormattingTests(unittest.TestCase):
@@ -162,6 +273,10 @@ class RenderTests(unittest.TestCase):
         patcher = mock.patch.object(self.pm, "get_chart", side_effect=fake_chart)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.latest = mock.Mock(return_value=None)  # no new release unless a test says so
+        patcher = mock.patch.object(self.pm, "fetch_latest_tag", self.latest)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def write_conf(self, **overrides):
         conf = {
@@ -191,6 +306,31 @@ class RenderTests(unittest.TestCase):
         self.assertIn("P/L", text)
         self.assertIn("Dividend", text)
         self.assertIn("⚙︎ Settings", text)
+
+    def test_version_is_shown_and_no_update_button_by_default(self):
+        self.write_conf()
+        text = "\n".join(self.render())
+        self.assertIn(f"Version {self.pm.__version__}", text)
+        self.assertNotIn("Update to", text)
+
+    def test_update_button_appears_for_a_newer_release(self):
+        self.write_conf()
+        self.latest.return_value = "v99.0.0"
+        self.assertIn("⬆ Update to v99.0.0 …", "\n".join(self.render()))
+
+    def test_no_update_button_for_same_or_older_release(self):
+        self.write_conf()
+        for tag in (f"v{self.pm.__version__}", "v0.0.1"):
+            Path(self.pm.CACHE).unlink(missing_ok=True)
+            self.latest.return_value = tag
+            self.assertNotIn("Update to", "\n".join(self.render()), tag)
+
+    def test_release_check_is_throttled_and_failures_are_ignored(self):
+        self.write_conf()
+        self.latest.side_effect = OSError("offline")
+        self.render()
+        self.render()
+        self.assertEqual(self.latest.call_count, 1)
 
     def test_indicator_styles(self):
         self.write_conf(bar_style="replace", show_total=False)

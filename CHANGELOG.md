@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-06
+
+### Added
+- The menu shows the plugin version and, when a newer release exists on GitHub, an "Update" button.
+  Updates are installed only from releases signed with the maintainer's ed25519 key (verified with
+  `ssh-keygen -Y verify`), never downgrade, and keep the previous version in `~/.cache`.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added

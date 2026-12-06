@@ -23,3 +23,17 @@ Thanks for your interest! Bug reports, ideas and pull requests are welcome.
 Describe the problem and the approach, link related issues, and make sure CI is green.
 By contributing you agree that your work is released under the [MIT License](LICENSE).
 Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Releasing (maintainer)
+
+The plugin updates itself only from **signed** releases (see [SECURITY.md](SECURITY.md)). The private signing
+key stays on the maintainer's machine; its public half is `RELEASE_PUBKEY` in `prices.1m.py`.
+
+1. Bump the version in `prices.1m.py` (header and `__version__`) and move the changelog entries under it.
+2. Run the tests, commit and push to `main`.
+3. Sign the file (asks for the key's passphrase):
+   `ssh-keygen -Y sign -f /path/to/release_key -n swiftbar-prices prices.1m.py` → writes `prices.1m.py.sig`.
+4. Tag and create the release with **both** files attached (a release without the `.sig` is never offered to users):
+   `git tag vX.Y.Z && git push origin vX.Y.Z`
+   `gh release create vX.Y.Z prices.1m.py prices.1m.py.sig --title vX.Y.Z --notes-file notes.md`
+5. Check it: `ssh-keygen -Y verify -f <(echo 'release namespaces="swiftbar-prices" <public key>') -I release -n swiftbar-prices -s prices.1m.py.sig < prices.1m.py`
