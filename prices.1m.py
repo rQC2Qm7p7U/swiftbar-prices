@@ -11,6 +11,8 @@
 
 """SwiftBar plugin: prices in the macOS menu bar. See README.md for details."""
 
+from __future__ import annotations
+
 import ast
 import contextlib
 import copy
@@ -27,6 +29,7 @@ import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from typing import Any, Callable, TypedDict, cast
 
 __version__ = "1.4.1"
 
@@ -55,7 +58,7 @@ FAIL_BACKOFF = 300  # pause after a failed price request
 HIST_BACKOFF = 3600  # pause after a failed history request
 NET_CODES = {6, 7, 28, 35, 52, 56}  # curl exit codes meaning "no network" / timeout
 
-DEFAULT_CONF = {
+DEFAULT_CONF: dict[str, Any] = {
     "tickers": [
         {"sym": "QQQI", "icon": "Ⓠ", "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []},
         {"sym": "BTC-USD", "icon": "₿", "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []},
@@ -68,6 +71,63 @@ DEFAULT_CONF = {
     "div_alerts": True,  # notifications for new dividends
     "sound": "Glass",  # notification sound (None = silent)
 }
+
+
+# ---------- data shapes ----------
+class Alert(TypedDict):
+    dir: str | None  # "above" / "below" / None (not known yet)
+    price: float
+
+
+class _TickerRequired(TypedDict):
+    sym: str
+    icon: str
+    qty: float
+    cost: float
+    bar: bool
+    interval: int | None
+    alerts: list[Alert]
+
+
+class Ticker(_TickerRequired, total=False):
+    fmt: str | None  # bar price format, one of BAR_MODES (None = automatic)
+
+
+class Conf(TypedDict):
+    tickers: list[Ticker]
+    lang: str
+    bar_style: str
+    show_total: bool
+    alerts: bool
+    alert_pct: float
+    div_alerts: bool
+    sound: str | None
+
+
+class Entry(TypedDict):
+    """The latest price of a ticker, as cached."""
+
+    price: float
+    prev: float
+    pct: float
+    kind: str  # "crypto" / "stock"
+    state: str
+    ext: float | None
+    cur: str
+    ts: float
+
+
+class Hist(TypedDict):
+    """A year of daily data of a ticker, as cached."""
+
+    w: float | None
+    m: float | None
+    y: float | None
+    hi: float | None
+    divs: list[list[float]]  # [ex-date timestamp, amount]
+    ts: float
+
+
 INTERVALS = [60, 300, 900, 3600, 14400]
 SOUNDS = [
     "Glass",
@@ -371,7 +431,7 @@ _LANG = "en"
 _SYSTEM_LANG = None
 
 
-def system_lang():
+def system_lang() -> str:
     """'ru', 'sr' or 'ro' if the first macOS preferred language is Russian, Serbian or Romanian, else 'en'."""
     global _SYSTEM_LANG
     if _SYSTEM_LANG is None:
@@ -388,13 +448,13 @@ def system_lang():
     return _SYSTEM_LANG
 
 
-def set_lang(conf):
+def set_lang(conf: Conf) -> None:
     global _LANG
     choice = conf.get("lang", "auto")
     _LANG = choice if choice in LANGS else system_lang()
 
 
-def tr(text, **kw):
+def tr(text: str, **kw: Any) -> str:
     if _LANG in TRANSLATIONS:
         text = TRANSLATIONS[_LANG].get(text, text)
     return text.format(**kw) if kw else text
@@ -404,18 +464,18 @@ def tr(text, **kw):
 SYMBOL_RE = re.compile(r"^[A-Z0-9.\-=^]{1,20}$")
 
 
-def clean_text(s, limit=12):
+def clean_text(s: Any, limit: int = 12) -> str:
     """Strip characters that could break or inject into SwiftBar menu lines."""
     s = "".join(ch for ch in str(s) if ch.isprintable() and ch not in "|\"'\\")
     return s.strip()[:limit]
 
 
-def clean_currency(c):
+def clean_currency(c: Any) -> str:
     return c if isinstance(c, str) and re.fullmatch(r"[A-Z]{3}", c) else "USD"
 
 
 # ---------- storage ----------
-def load_json(path, default):
+def load_json(path: str, default: Any) -> Any:
     try:
         with open(path) as f:
             return json.load(f)
@@ -423,7 +483,7 @@ def load_json(path, default):
         return default
 
 
-def save_json(path, data):
+def save_json(path: str, data: Any) -> None:
     """Atomic write through a unique temp file, so concurrent runs never share or corrupt it."""
     tmp = None
     try:
@@ -470,24 +530,24 @@ def locked(timeout=10.0):
             os.close(fd)  # closing the descriptor releases the lock
 
 
-def is_num(v):
+def is_num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def clean_num(v, default=0, positive=False):
+def clean_num(v: Any, default: float = 0, positive: bool = False) -> float:
     """`v` if it is a finite number (>= 0, or > 0 if `positive`), else `default`. Hand-edited configs must not crash."""
     return v if is_num(v) and (v > 0 if positive else v >= 0) else default
 
 
-def clean_alerts(alerts):
-    out = []
+def clean_alerts(alerts: Any) -> list[Alert]:
+    out: list[Alert] = []
     for a in alerts if isinstance(alerts, list) else []:
         if isinstance(a, dict) and is_num(a.get("price")) and a["price"] > 0:
             out.append({"dir": a.get("dir") if a.get("dir") in ("above", "below") else None, "price": a["price"]})
     return out
 
 
-def clean_conf(conf):
+def clean_conf(conf: Any) -> Conf:
     """Coerce every setting to the type the rest of the code relies on, falling back to the defaults."""
     if "bar_style" not in conf:  # migrate the old boolean "bar_color" setting
         conf["bar_style"] = "dot" if conf.get("bar_color", True) else "off"
@@ -514,7 +574,7 @@ def clean_conf(conf):
     return conf
 
 
-def load_conf():
+def load_conf() -> Conf:
     conf = load_json(CONF, None)
     if not isinstance(conf, dict) or not isinstance(conf.get("tickers"), list):
         conf = copy.deepcopy(DEFAULT_CONF)
@@ -525,17 +585,17 @@ def load_conf():
 
 # ---------- data ----------
 class FetchError(Exception):
-    def __init__(self, msg, net=False):
+    def __init__(self, msg: str, net: bool = False) -> None:
         super().__init__(msg)
         self.net = net
 
 
-def data_error(e):
+def data_error(e: Exception) -> FetchError:
     return FetchError(tr("data error ({kind})", kind=e.__class__.__name__))
 
 
-def get_chart(symbol, params):
-    last = None
+def get_chart(symbol: str, params: str) -> dict[str, Any]:
+    last = FetchError("no host reachable")  # replaced by the first real error
     q = urllib.parse.quote(symbol)
     for host in HOSTS:
         url = f"https://{host}/v8/finance/chart/{q}?{params}"
@@ -575,7 +635,7 @@ def get_chart(symbol, params):
     raise last
 
 
-def fetch(symbol):
+def fetch(symbol: str) -> Entry:
     res = get_chart(symbol, "range=1d&interval=5m&includePrePost=true")
     try:
         meta = res["meta"]
@@ -607,7 +667,7 @@ def fetch(symbol):
         raise data_error(e) from e
 
 
-def fetch_hist(symbol):
+def fetch_hist(symbol: str) -> Hist:
     """One year of daily data: week/month/year change, 52-week high and dividends."""
     res = get_chart(symbol, "range=1y&interval=1d&events=div")
     try:
@@ -639,20 +699,20 @@ def fetch_hist(symbol):
         raise data_error(e) from e
 
 
-def default_interval(kind):
+def default_interval(kind: str) -> int:
     return 60 if kind == "crypto" else 3600
 
 
-def effective_interval(t, entry):
-    return t.get("interval") or default_interval((entry or {}).get("kind", "stock"))
+def effective_interval(t: Ticker, entry: Entry | None) -> int:
+    return t.get("interval") or default_interval(entry["kind"] if entry else "stock")
 
 
 # ---------- formatting ----------
-def cs(cur):
+def cs(cur: str) -> str:
     return CUR.get(cur, cur + " ")
 
 
-def fmt_bar_price(p):
+def fmt_bar_price(p: float) -> str:
     if p >= 10000:
         return f"{p / 1000:.1f}"
     if p >= 1000:
@@ -663,12 +723,12 @@ def fmt_bar_price(p):
 BAR_MODES = ["k", "int", "full"]  # 44.8k  >  44,767  >  44,767.58
 
 
-def auto_mode(p):
+def auto_mode(p: float) -> str:
     """The bar format that the automatic mode corresponds to for this price."""
     return "k" if p >= 10000 else "int"
 
 
-def fmt_bar(p, mode=None):
+def fmt_bar(p: float, mode: str | None = None) -> str:
     """Price for the menu bar: None = automatic, "k" = thousands, "int" = no cents, "full" = with cents."""
     if mode == "k" and p >= 1000:
         return f"{p / 1000:.1f}k"
@@ -679,11 +739,11 @@ def fmt_bar(p, mode=None):
     return fmt_bar_price(p)
 
 
-def fmt_price(p, cur="USD"):
+def fmt_price(p: float, cur: str = "USD") -> str:
     return f"{cs(cur)}{p:,.4f}" if p < 1 else f"{cs(cur)}{p:,.2f}"
 
 
-def fmt_compact(v):
+def fmt_compact(v: float) -> str:
     if v >= 1e6:
         return f"${v / 1e6:.2f}M"
     if v >= 1000:
@@ -691,25 +751,25 @@ def fmt_compact(v):
     return f"${v:,.0f}"
 
 
-def fmt_signed(v, cur="USD"):
+def fmt_signed(v: float, cur: str = "USD") -> str:
     return f"{'+' if v >= 0 else '−'}{cs(cur)}{abs(v):,.2f}"
 
 
-def fmt_pct(p):
+def fmt_pct(p: float) -> str:
     return f"{'+' if p >= 0 else '−'}{abs(p):.1f}%"
 
 
-def fmt_qty(q):
+def fmt_qty(q: float) -> str:
     return f"{q:g}"
 
 
-def fmt_date(ts):
+def fmt_date(ts: float) -> str:
     d = datetime.fromtimestamp(ts)
     month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.month - 1]
     return f"{d.day} {tr(month)}"
 
 
-def interval_name(secs):
+def interval_name(secs: int) -> str:
     names = {60: "1 min", 300: "5 min", 900: "15 min", 3600: "1 hour", 14400: "4 hours"}
     return tr(names[secs]) if secs in names else f"{secs} s"
 
@@ -724,12 +784,12 @@ STATE_LABEL = {
 
 
 # ---------- updates ----------
-def version_tuple(v):
+def version_tuple(v: str) -> tuple[int, ...] | None:
     m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(v))
     return tuple(int(x) for x in m.groups()) if m else None
 
 
-def curl_bytes(url, limit=1000000):
+def curl_bytes(url: str, limit: int = 1000000) -> bytes:
     cmd = [
         "/usr/bin/curl",
         "-s",
@@ -750,7 +810,7 @@ def curl_bytes(url, limit=1000000):
     return subprocess.run(cmd, capture_output=True, timeout=15, check=True).stdout
 
 
-def fetch_latest_tag():
+def fetch_latest_tag() -> str | None:
     """Tag of the latest GitHub release (e.g. "v1.3.0") if it carries a signed plugin file, else None."""
     rel = json.loads(curl_bytes(f"https://api.github.com/repos/{REPO}/releases/latest"))
     tag = rel.get("tag_name")
@@ -759,7 +819,7 @@ def fetch_latest_tag():
     return tag if ok else None
 
 
-def verify_signature(data, sig):
+def verify_signature(data: bytes, sig: bytes) -> bool:
     """True only if `sig` is a valid ssh signature of `data` made by the release key."""
     with tempfile.TemporaryDirectory() as d:
         signers, sigfile = os.path.join(d, "signers"), os.path.join(d, "file.sig")
@@ -788,7 +848,7 @@ def verify_signature(data, sig):
         return r.returncode == 0
 
 
-def install_release(tag):
+def install_release(tag: str) -> None:
     """Download a release's signed plugin file, verify it and replace this script (keeping a backup copy)."""
     if not TAG_RE.match(tag):
         raise ValueError("bad tag")
@@ -800,7 +860,8 @@ def install_release(tag):
     ast.parse(code)
     if not code.startswith("#!/usr/bin/env python3") or f'__version__ = "{tag[1:]}"' not in code:
         raise ValueError("unexpected file")
-    if version_tuple(tag) <= version_tuple(__version__):
+    new, current = version_tuple(tag), version_tuple(__version__)
+    if not new or not current or new <= current:
         raise ValueError("not newer")  # no downgrades, even to a validly signed old release
     tmp = os.path.join(os.path.dirname(SCRIPT), "." + os.path.basename(SCRIPT) + ".new")  # hidden: SwiftBar skips it
     with open(tmp, "wb") as f:
@@ -815,12 +876,12 @@ def install_release(tag):
 
 
 # ---------- actions invoked from the menu ----------
-def esc(s):
+def esc(s: Any) -> str:
     """Escape a value for use inside an AppleScript string literal."""
     return str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-def ask(prompt, default=""):
+def ask(prompt: str, default: str = "") -> str | None:
     script = (
         f'text returned of (display dialog "{esc(prompt)}" default answer "{esc(default)}" '
         f'with title "{esc(tr("Prices"))}" buttons {{"{esc(tr("Cancel"))}", "OK"}} default button "OK")'
@@ -829,7 +890,7 @@ def ask(prompt, default=""):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
-def confirm(prompt, ok_label):
+def confirm(prompt: str, ok_label: str) -> bool:
     cancel = tr("Cancel")
     script = (
         f'display dialog "{esc(prompt)}" with title "{esc(tr("Prices"))}" '
@@ -838,7 +899,7 @@ def confirm(prompt, ok_label):
     return subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True).returncode == 0
 
 
-def message(text):
+def message(text: str) -> None:
     subprocess.run(
         [
             "/usr/bin/osascript",
@@ -849,7 +910,7 @@ def message(text):
     )
 
 
-def play_sound(name):
+def play_sound(name: str | None) -> None:
     path = f"/System/Library/Sounds/{name}.aiff"
     if name and os.path.exists(path):
         subprocess.Popen(
@@ -857,7 +918,7 @@ def play_sound(name):
         )
 
 
-def notify(title, text, sound=None):
+def notify(title: str, text: str, sound: str | None = None) -> None:
     subprocess.run(
         ["/usr/bin/osascript", "-e", f'display notification "{esc(text)}" with title "{esc(title)}"'],
         capture_output=True,
@@ -865,157 +926,279 @@ def notify(title, text, sound=None):
     play_sound(sound)
 
 
-def find(conf, sym):
+def find(conf: Conf, sym: str) -> Ticker | None:
     return next((t for t in conf["tickers"] if t["sym"] == sym), None)
 
 
-def parse_num(s):
+def parse_num(s: str) -> float:
     return float(s.replace(",", ".").replace(" ", "").replace("$", ""))
 
 
-def handle(args):
+# Each menu command is a small function registered by a decorator. `@command` ones are `fn(conf, sym, opt)`;
+# `@ticker_command` ones need an existing ticker and are `fn(conf, t, opt)`. `sym` is the ticker or value named in
+# the menu line ("" if absent), `opt` the optional third argument.
+Handler = Callable[..., None]
+COMMANDS: dict[str, dict[str, Any]] = {}
+
+
+def register(name: str, ticker: bool, save: bool, own_alerts: bool) -> Callable[[Handler], Handler]:
+    def deco(fn: Handler) -> Handler:
+        COMMANDS[name] = {"fn": fn, "ticker": ticker, "save": save, "own_alerts": own_alerts}
+        return fn
+
+    return deco
+
+
+def command(name: str, save: bool = True) -> Callable[[Handler], Handler]:
+    """Register a menu command. `save`: write the config afterwards."""
+    return register(name, False, save, False)
+
+
+def ticker_command(name: str, own_alerts: bool = False) -> Callable[[Handler], Handler]:
+    """Register a command on an existing ticker (ignored if there is none). `own_alerts`: it edits price alerts itself,
+    so a concurrent refresh must not overwrite them."""
+    return register(name, True, True, own_alerts)
+
+
+def ask_number(
+    prompt: str, default: str, error: str, allow_empty: bool = False, positive: bool = False
+) -> float | None:
+    """Ask for a number. Returns it, or None if the dialog was cancelled, left empty or the input was invalid (an
+    error message is shown for invalid input). An empty answer is 0 if `allow_empty`."""
+    v = ask(prompt, default)
+    if v is None or (not v and not allow_empty):
+        return None
+    try:
+        n = parse_num(v) if v else 0.0
+        if n < 0 or (positive and n == 0):
+            raise ValueError
+    except ValueError:
+        message(error)
+        return None
+    return n
+
+
+def cached_entry(sym: str) -> Entry | None:
+    e: Any = (load_json(CACHE, {}) or {}).get(sym)
+    return cast("Entry", e) if isinstance(e, dict) and "price" in e else None
+
+
+@command("set_style")
+def cmd_set_style(conf: Conf, sym: str, opt: str) -> None:
+    if sym in ("dot", "replace", "off"):
+        conf["bar_style"] = sym
+
+
+@command("set_lang")
+def cmd_set_lang(conf: Conf, sym: str, opt: str) -> None:
+    if sym in ("auto",) + LANGS:
+        conf["lang"] = sym
+
+
+@command("toggle_total")
+def cmd_toggle_total(conf: Conf, sym: str, opt: str) -> None:
+    conf["show_total"] = not conf["show_total"]
+
+
+@command("toggle_alerts")
+def cmd_toggle_alerts(conf: Conf, sym: str, opt: str) -> None:
+    conf["alerts"] = not conf["alerts"]
+
+
+@command("toggle_div_alerts")
+def cmd_toggle_div_alerts(conf: Conf, sym: str, opt: str) -> None:
+    conf["div_alerts"] = not conf["div_alerts"]
+
+
+@command("set_sound")
+def cmd_set_sound(conf: Conf, sym: str, opt: str) -> None:
+    conf["sound"] = None if sym in ("", "off") else sym
+    play_sound(conf["sound"])  # short preview
+
+
+@command("set_alert_pct")
+def cmd_set_alert_pct(conf: Conf, sym: str, opt: str) -> None:
+    n = ask_number(
+        tr("Daily-move notification threshold, %"),
+        f"{conf['alert_pct']:g}",
+        tr("A number is required, e.g. 5"),
+        positive=True,
+    )
+    if n is not None:
+        conf["alert_pct"] = n
+
+
+@ticker_command("set_qty")
+def cmd_set_qty(conf: Conf, t: Ticker, opt: str) -> None:
+    n = ask_number(
+        tr("How many {sym} do you hold? (empty or 0 = exclude from total)", sym=t["sym"]),
+        fmt_qty(t["qty"]) if t["qty"] else "",
+        tr("A number is required, e.g. 0.25"),
+        allow_empty=True,
+    )
+    if n is not None:
+        t["qty"] = n
+
+
+@ticker_command("set_cost")
+def cmd_set_cost(conf: Conf, t: Ticker, opt: str) -> None:
+    n = ask_number(
+        tr("Average buy price of {sym}, $ (empty = no P/L)", sym=t["sym"]),
+        fmt_qty(t["cost"]) if t["cost"] else "",
+        tr("A number is required, e.g. 48.5"),
+        allow_empty=True,
+    )
+    if n is not None:
+        t["cost"] = n
+
+
+@ticker_command("set_icon")
+def cmd_set_icon(conf: Conf, t: Ticker, opt: str) -> None:
+    v = ask(tr("Icon for {sym} (a symbol or short text)", sym=t["sym"]), t.get("icon", t["sym"]))
+    if v and clean_text(v):
+        t["icon"] = clean_text(v)
+
+
+@ticker_command("bar_fmt")
+def cmd_bar_fmt(conf: Conf, t: Ticker, opt: str) -> None:
+    e = cached_entry(t["sym"])
+    if opt == "auto":
+        t["fmt"] = None
+    elif opt in ("-1", "1"):
+        cur = t.get("fmt")
+        now = cur if cur is not None and cur in BAR_MODES else auto_mode(e["price"] if e else 0)
+        t["fmt"] = BAR_MODES[max(0, min(len(BAR_MODES) - 1, BAR_MODES.index(now) + int(opt)))]
+
+
+@ticker_command("toggle_bar")
+def cmd_toggle_bar(conf: Conf, t: Ticker, opt: str) -> None:
+    t["bar"] = not t["bar"]
+
+
+@ticker_command("set_interval")
+def cmd_set_interval(conf: Conf, t: Ticker, opt: str) -> None:
+    if opt == "auto":
+        t["interval"] = None
+    elif opt.isdigit() and int(opt) > 0:
+        t["interval"] = int(opt)
+
+
+@ticker_command("add_alert", own_alerts=True)
+def cmd_add_alert(conf: Conf, t: Ticker, opt: str) -> None:
+    e = cached_entry(t["sym"])
+    now_txt = tr("Now: {price}\n", price=fmt_price(e["price"], e["cur"])) if e else ""
+    level = ask_number(
+        tr(
+            "Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be "
+            "notified when the price reaches it (from above or below).",
+            sym=t["sym"],
+            now=now_txt,
+        ),
+        "",
+        tr("A full number is required, e.g. 40000"),
+        positive=True,
+    )
+    if level is not None:
+        direction = ("above" if level >= e["price"] else "below") if e else None
+        t["alerts"].append({"dir": direction, "price": level})
+
+
+@ticker_command("del_alert", own_alerts=True)
+def cmd_del_alert(conf: Conf, t: Ticker, opt: str) -> None:
+    i = int(opt) if opt.isdigit() else -1
+    if 0 <= i < len(t["alerts"]):
+        del t["alerts"][i]
+
+
+@ticker_command("remove")
+def cmd_remove(conf: Conf, t: Ticker, opt: str) -> None:
+    if confirm(tr("Remove {sym} from the list?", sym=t["sym"]), tr("Remove")):
+        conf["tickers"].remove(t)
+
+
+def add_or_change(conf: Conf, old: Ticker | None, sym: str) -> None:
+    """Ask for a ticker and add it; if `old` is given, replace it in place instead."""
+    v = ask(tr("Yahoo Finance ticker (e.g. ETH-USD, SPY, AAPL, ^GSPC)"), old["sym"] if old else "")
+    if not v:
+        return
+    v = v.upper().strip()
+    if not SYMBOL_RE.match(v):
+        message(tr("Invalid ticker. Letters, digits and . - = ^ are allowed"))
+    elif find(conf, v):
+        if not (old and v == old["sym"]):
+            message(tr("{sym} is already in the list", sym=v))
+    else:
+        try:
+            entry = fetch(v)
+        except Exception:
+            message(tr("Could not fetch data for “{sym}”. Check the ticker on finance.yahoo.com", sym=v))
+            return
+        new: Ticker = {"sym": v, "icon": v, "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []}
+        if old:  # replace in place: keep the position and the bar setting
+            new["bar"] = old["bar"]
+            new["interval"] = old.get("interval")
+            conf["tickers"][conf["tickers"].index(old)] = new
+        else:
+            conf["tickers"].append(new)
+        with locked():
+            cache = load_json(CACHE, {})
+            cache[v] = entry
+            save_json(CACHE, cache)
+
+
+@command("add")
+def cmd_add(conf: Conf, sym: str, opt: str) -> None:
+    add_or_change(conf, None, sym)
+
+
+@command("change")
+def cmd_change(conf: Conf, sym: str, opt: str) -> None:
+    add_or_change(conf, find(conf, sym), sym)
+
+
+@command("update", save=False)
+def cmd_update(conf: Conf, sym: str, opt: str) -> None:
+    cache = load_json(CACHE, {})
+    tag = (cache.get("_update") or {}).get("tag")
+    if tag and confirm(tr("Update to {v}? The plugin file will be replaced and reloaded.", v=tag), tr("Update")):
+        try:
+            install_release(tag)
+            message(tr("Updated to {v}", v=tag))
+        except Exception:
+            message(tr("Update failed. Try again later or reinstall from github.com/{repo}", repo=REPO))
+
+
+@command("refresh_now", save=False)
+def cmd_refresh_now(conf: Conf, sym: str, opt: str) -> None:
+    with locked():
+        cache = load_json(CACHE, {})
+        for e in cache.values():
+            if isinstance(e, dict) and "ts" in e:
+                e["ts"] = 0
+        for e in (cache.get("_hist") or {}).values():
+            e["ts"] = 0
+        cache["_fail"] = {}
+        cache.pop("_update", None)  # also look for a new release again
+        save_json(CACHE, cache)
+
+
+def handle(args: list[str]) -> None:
+    """Run one menu command (`args` = command, ticker, option) and save the config. Malformed input is ignored."""
     conf = load_conf()
-    cmd = args[0]
-    sym = args[1] if len(args) > 1 else None
+    name = args[0]
+    sym = args[1] if len(args) > 1 else ""
     opt = args[2] if len(args) > 2 else ""  # a malformed command line must never crash the handler
     t = find(conf, sym) if sym else None
 
-    if cmd == "set_style" and sym in ("dot", "replace", "off"):
-        conf["bar_style"] = sym
-    elif cmd == "set_lang" and sym in ("auto",) + LANGS:
-        conf["lang"] = sym
-    elif cmd == "toggle_total":
-        conf["show_total"] = not conf["show_total"]
-    elif cmd == "toggle_alerts":
-        conf["alerts"] = not conf["alerts"]
-    elif cmd == "toggle_div_alerts":
-        conf["div_alerts"] = not conf["div_alerts"]
-    elif cmd == "set_sound":
-        conf["sound"] = None if sym == "off" else sym
-        play_sound(conf["sound"])  # short preview
-    elif cmd == "set_alert_pct":
-        v = ask(tr("Daily-move notification threshold, %"), f"{conf['alert_pct']:g}")
-        try:
-            if v is not None and parse_num(v) > 0:
-                conf["alert_pct"] = parse_num(v)
-        except ValueError:
-            message(tr("A number is required, e.g. 5"))
-    elif cmd == "set_qty" and t:
-        v = ask(
-            tr("How many {sym} do you hold? (empty or 0 = exclude from total)", sym=sym),
-            fmt_qty(t["qty"]) if t["qty"] else "",
-        )
-        if v is not None:
-            try:
-                t["qty"] = max(parse_num(v), 0) if v else 0
-            except ValueError:
-                message(tr("A number is required, e.g. 0.25"))
-    elif cmd == "set_cost" and t:
-        v = ask(tr("Average buy price of {sym}, $ (empty = no P/L)", sym=sym), fmt_qty(t["cost"]) if t["cost"] else "")
-        if v is not None:
-            try:
-                t["cost"] = max(parse_num(v), 0) if v else 0
-            except ValueError:
-                message(tr("A number is required, e.g. 48.5"))
-    elif cmd == "set_icon" and t:
-        v = ask(tr("Icon for {sym} (a symbol or short text)", sym=sym), t.get("icon", sym))
-        if v and clean_text(v):
-            t["icon"] = clean_text(v)
-    elif cmd == "bar_fmt" and t:
-        e = (load_json(CACHE, {}) or {}).get(sym)
-        price = e["price"] if isinstance(e, dict) and "price" in e else 0
-        if opt == "auto":
-            t["fmt"] = None
-        elif opt in ("-1", "1"):
-            now = t.get("fmt") if t.get("fmt") in BAR_MODES else auto_mode(price)
-            t["fmt"] = BAR_MODES[max(0, min(len(BAR_MODES) - 1, BAR_MODES.index(now) + int(opt)))]
-    elif cmd == "toggle_bar" and t:
-        t["bar"] = not t["bar"]
-    elif cmd == "set_interval" and t:
-        if opt == "auto":
-            t["interval"] = None
-        elif opt.isdigit() and int(opt) > 0:
-            t["interval"] = int(opt)
-    elif cmd == "add_alert" and t:
-        e = (load_json(CACHE, {}) or {}).get(sym)
-        has_price = isinstance(e, dict) and "price" in e
-        now_txt = tr("Now: {price}\n", price=fmt_price(e["price"], e["cur"])) if has_price else ""
-        v = ask(
-            tr(
-                "Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be "
-                "notified when the price reaches it (from above or below).",
-                sym=sym,
-                now=now_txt,
-            )
-        )
-        if v:
-            try:
-                level = parse_num(v)
-                if level <= 0:
-                    raise ValueError
-                direction = None
-                if has_price:
-                    direction = "above" if level >= e["price"] else "below"
-                t["alerts"].append({"dir": direction, "price": level})
-            except ValueError:
-                message(tr("A full number is required, e.g. 40000"))
-    elif cmd == "del_alert" and t:
-        i = int(opt) if opt.isdigit() else -1
-        if 0 <= i < len(t["alerts"]):
-            del t["alerts"][i]
-    elif cmd == "remove" and t:
-        if confirm(tr("Remove {sym} from the list?", sym=sym), tr("Remove")):
-            conf["tickers"].remove(t)
-    elif cmd in ("add", "change"):
-        v = ask(tr("Yahoo Finance ticker (e.g. ETH-USD, SPY, AAPL, ^GSPC)"), sym if cmd == "change" else "")
-        if v:
-            v = v.upper().strip()
-            if not SYMBOL_RE.match(v):
-                message(tr("Invalid ticker. Letters, digits and . - = ^ are allowed"))
-            elif find(conf, v):
-                if not (cmd == "change" and v == sym):
-                    message(tr("{sym} is already in the list", sym=v))
-            else:
-                try:
-                    entry = fetch(v)
-                except Exception:
-                    message(tr("Could not fetch data for “{sym}”. Check the ticker on finance.yahoo.com", sym=v))
-                else:
-                    new = {"sym": v, "icon": v, "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []}
-                    if cmd == "change" and t:  # replace in place: keep the position and the bar setting
-                        new["bar"] = t["bar"]
-                        new["interval"] = t.get("interval")
-                        conf["tickers"][conf["tickers"].index(t)] = new
-                    else:
-                        conf["tickers"].append(new)
-                    with locked():
-                        cache = load_json(CACHE, {})
-                        cache[v] = entry
-                        save_json(CACHE, cache)
-    elif cmd == "update":
-        cache = load_json(CACHE, {})
-        tag = (cache.get("_update") or {}).get("tag")
-        if tag and confirm(tr("Update to {v}? The plugin file will be replaced and reloaded.", v=tag), tr("Update")):
-            try:
-                install_release(tag)
-                message(tr("Updated to {v}", v=tag))
-            except Exception:
-                message(tr("Update failed. Try again later or reinstall from github.com/{repo}", repo=REPO))
-        return
-    elif cmd == "refresh_now":
-        with locked():
-            cache = load_json(CACHE, {})
-            for e in cache.values():
-                if isinstance(e, dict) and "ts" in e:
-                    e["ts"] = 0
-            for e in (cache.get("_hist") or {}).values():
-                e["ts"] = 0
-            cache["_fail"] = {}
-            cache.pop("_update", None)  # also look for a new release again
-            save_json(CACHE, cache)
+    spec = COMMANDS.get(name)
+    if spec and not spec["ticker"]:
+        spec["fn"](conf, sym, opt)
+    elif spec and t:
+        spec["fn"](conf, t, opt)
+    if spec and not spec["save"]:
         return
     with locked():
-        if cmd not in ("add_alert", "del_alert"):
+        if not (spec and spec["own_alerts"]):
             # a refresh may have fired (and removed) price alerts while a dialog was open: keep its result
             current = {x["sym"]: x for x in load_conf()["tickers"]}
             for x in conf["tickers"]:
@@ -1024,7 +1207,7 @@ def handle(args):
         save_json(CONF, conf)
 
 
-def act(*args):
+def act(*args: object) -> str:
     p = f'bash="{sys.executable}" param1="{SCRIPT}"'
     for i, a in enumerate(args, 2):
         p += f' param{i}="{a}"'
@@ -1032,16 +1215,16 @@ def act(*args):
 
 
 # ---------- one run of the plugin ----------
-def dict_of(cache, key):
+def dict_of(cache: dict[str, Any], key: str) -> dict[str, Any]:
     v = cache.get(key)
     cache[key] = v if isinstance(v, dict) else {}
     return cache[key]
 
 
-def fetch_all(fn, syms):
+def fetch_all(fn: Callable[[str], Any], syms: list[str]) -> dict[str, Any]:
     """Run fn(sym) for every symbol concurrently; returns {sym: result or FetchError}, in the order of `syms`."""
 
-    def one(sym):
+    def one(sym: str) -> Any:
         try:
             return fn(sym)
         except FetchError as e:
@@ -1056,9 +1239,9 @@ def fetch_all(fn, syms):
 class Run:
     """State of one plugin run: settings, cached data and what this run changed (merged into the files on save)."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.conf = load_conf()
-        self.cache = load_json(CACHE, {})
+        self.cache: dict[str, Any] = load_json(CACHE, {})
         if not isinstance(self.cache, dict):
             self.cache = {}
         self.fails = dict_of(self.cache, "_fail")
@@ -1066,11 +1249,16 @@ class Run:
         self.hfails = dict_of(self.cache, "_hfail")
         self.upd = dict_of(self.cache, "_update")
         self.now = time.time()
-        self.fresh = set()  # tickers whose price was fetched in this run
-        self.changed = set()  # (store, sym) pairs this run modified: only these are merged into the file at the end
-        self.new_divs = []  # (ticker, [ex-date, amount]) for dividends that appeared since the last history fetch
-        self.alerts = {}  # daily-move notifications already sent today
-        self.fired, self.resolved = set(), {}  # price-level alert changes to merge into the config file
+        self.fresh: set[str] = set()  # tickers whose price was fetched in this run
+        self.changed: set[tuple[str, str]] = (
+            set()
+        )  # (store, sym) pairs this run modified: only these are merged into the file at the end
+        self.new_divs: list[
+            tuple[Ticker, list[float]]
+        ] = []  # (ticker, [ex-date, amount]) for dividends that appeared since the last history fetch
+        self.alerts: dict[str, Any] = {}  # daily-move notifications already sent today
+        self.fired: set[tuple[str, float]] = set()
+        self.resolved: dict[tuple[str, float], str] = {}  # price-level alert changes to merge into the config file
         self.conf_dirty = False
         self.upd_checked = False
         syms = [t["sym"] for t in self.conf["tickers"]]
@@ -1079,24 +1267,24 @@ class Run:
                 del store[k]
                 self.changed.add((name, k))
 
-    def entry_of(self, t):
-        e = self.cache.get(t["sym"])
-        return e if isinstance(e, dict) else None
+    def entry_of(self, t: Ticker) -> Entry | None:
+        e: Any = self.cache.get(t["sym"])
+        return cast("Entry", e) if isinstance(e, dict) else None
 
-    def net_stale(self, t):
+    def net_stale(self, t: Ticker) -> bool:
         e, f = self.entry_of(t), self.fails.get(t["sym"])
         return bool(e and f and f.get("net") and self.now - e["ts"] > max(600, 2 * effective_interval(t, e)))
 
     @property
-    def new_tag(self):
+    def new_tag(self) -> str | None:
         return self.upd.get("tag")
 
     @property
-    def has_update(self):
+    def has_update(self) -> bool:
         tag = self.new_tag
-        return bool(tag and (version_tuple(tag) or ()) > version_tuple(__version__))
+        return bool(tag and (version_tuple(tag) or ()) > (version_tuple(__version__) or ()))
 
-    def totals(self):
+    def totals(self) -> tuple[float, float, float, float]:
         """(value, previous-close value, cost basis, value of the positions that have a cost) of USD positions."""
         total = day_prev = basis = basis_value = 0.0
         for t in self.conf["tickers"]:
@@ -1111,7 +1299,7 @@ class Run:
 
 
 # ---------- refreshing data ----------
-def refresh_prices(r):
+def refresh_prices(r: Run) -> None:
     """Fetch prices (respecting per-ticker intervals and the back-off after failures), concurrently."""
     due = []
     for t in r.conf["tickers"]:
@@ -1132,7 +1320,7 @@ def refresh_prices(r):
         r.changed.add(("_fail", sym))
 
 
-def refresh_hist(r):
+def refresh_hist(r: Run) -> None:
     """Fetch yearly data and dividends (every 6 hours) and collect the dividends that are new."""
     due = []
     for t in r.conf["tickers"]:
@@ -1159,7 +1347,7 @@ def refresh_hist(r):
         r.changed.update((("_hist", sym), ("_hfail", sym)))
 
 
-def check_update(r):
+def check_update(r: Run) -> None:
     """Look for a new plugin release (at most every 6 hours)."""
     r.upd_checked = r.now - r.upd.get("ts", 0) >= UPDATE_EVERY
     if r.upd_checked:
@@ -1170,10 +1358,10 @@ def check_update(r):
             pass
 
 
-def send_notifications(r):
+def send_notifications(r: Run) -> None:
     conf = r.conf
 
-    def alert(title, text):
+    def alert(title: str, text: str) -> None:
         notify(title, text, conf.get("sound"))
 
     stored = r.cache.get("_alerts")
@@ -1200,8 +1388,9 @@ def send_notifications(r):
         left = []
         for al in t["alerts"]:
             if not al.get("dir"):  # direction not known yet: derive it from the current price
-                al["dir"] = "above" if al["price"] >= e["price"] else "below"
-                r.resolved[(t["sym"], al["price"])] = al["dir"]
+                direction = "above" if al["price"] >= e["price"] else "below"
+                al["dir"] = direction
+                r.resolved[(t["sym"], al["price"])] = direction
                 r.conf_dirty = True
             hit = e["price"] >= al["price"] if al["dir"] == "above" else e["price"] <= al["price"]
             if hit:
@@ -1228,14 +1417,14 @@ def send_notifications(r):
             )
 
 
-def persist(r):
+def persist(r: Run) -> None:
     """Save config and cache, merging into whatever a menu click wrote meanwhile instead of overwriting it."""
     with locked():
         if r.conf_dirty:
             disk = load_conf()
             for t in disk["tickers"]:
                 t["alerts"] = [
-                    dict(a, dir=a["dir"] or r.resolved.get((t["sym"], a["price"])))
+                    {"dir": a["dir"] or r.resolved.get((t["sym"], a["price"])), "price": a["price"]}
                     for a in t["alerts"]
                     if (t["sym"], a["price"]) not in r.fired
                 ]
@@ -1260,7 +1449,7 @@ def persist(r):
 
 
 # ---------- menu rendering ----------
-def print_bar(r, total):
+def print_bar(r: Run, total: float) -> None:
     """The menu bar line."""
     conf = r.conf
     bar_t = [t for t in conf["tickers"] if t["bar"]]
@@ -1292,7 +1481,7 @@ def print_bar(r, total):
     print("   ".join(parts) if parts else tr("Prices"))
 
 
-def print_ticker(r, t, e):
+def print_ticker(r: Run, t: Ticker, e: Entry) -> None:
     """The dropdown block of one ticker that has price data."""
     sym, hist, now = t["sym"], r.hist, r.now
     sub = "size=12 color=" + GRAY
@@ -1365,11 +1554,10 @@ def print_ticker(r, t, e):
                     line += tr("  ·  ≈ {inc}/year on your position", inc=fmt_price(s12 * t["qty"], cur))
                 print(f"{line} | {sub}")
     label = tr(STATE_LABEL.get(e["state"], ""))
-    if e["state"] in ("pre", "post") and e.get("ext"):
-        ch = f"{(e['ext'] - price) / price * 100:+.2f}%"
-        print(
-            tr("↳ {label}: {price} ({ch} vs. close)", label=label, price=fmt_price(e["ext"], cur), ch=ch) + f" | {sub}"
-        )
+    ext = e.get("ext")
+    if e["state"] in ("pre", "post") and ext:
+        ch = f"{(ext - price) / price * 100:+.2f}%"
+        print(tr("↳ {label}: {price} ({ch} vs. close)", label=label, price=fmt_price(ext, cur), ch=ch) + f" | {sub}")
     elif label:
         print(f"↳ {label} | {sub}")
     updated = datetime.fromtimestamp(e["ts"]).strftime("%H:%M")
@@ -1379,7 +1567,7 @@ def print_ticker(r, t, e):
     print(f"↳ {note} | {sub}")
 
 
-def print_dropdown(r, totals):
+def print_dropdown(r: Run, totals: tuple[float, float, float, float]) -> None:
     """The dropdown: one block per ticker, then the portfolio totals."""
     sub = "size=12 color=" + GRAY
     for t in r.conf["tickers"]:
@@ -1417,11 +1605,11 @@ def print_dropdown(r, totals):
             )
 
 
-def chk(on):
+def chk(on: object) -> str:
     return " checked=true" if on else ""
 
 
-def print_ticker_settings(r, t):
+def print_ticker_settings(r: Run, t: Ticker) -> None:
     """The settings submenu of one ticker."""
     sym, e = t["sym"], r.entry_of(t)
     qty = fmt_qty(t["qty"]) if t["qty"] else tr("not set")
@@ -1438,7 +1626,7 @@ def print_ticker_settings(r, t):
     base = (mode or auto_mode(e["price"])) if e else "int"
     i = BAR_MODES.index(base)
 
-    def pv(d):
+    def pv(d: Any) -> str:
         return fmt_bar(e["price"], BAR_MODES[max(0, min(len(BAR_MODES) - 1, i + d))]) if e else "—"
 
     print(f"----{tr('◀ Fewer digits: {v}', v=pv(-1))} | {act('bar_fmt', sym, -1)}")
@@ -1465,7 +1653,7 @@ def print_ticker_settings(r, t):
     print(f"----{tr('Remove from list')} | {act('remove', sym)}")
 
 
-def print_settings(r):
+def print_settings(r: Run) -> None:
     """The update button and the ⚙︎ Settings submenu."""
     conf = r.conf
     if r.has_update:
@@ -1507,7 +1695,7 @@ def print_settings(r):
     print(f"--{tr('Version {v}', v=__version__)} | href=https://github.com/{REPO}/releases")
 
 
-def render():
+def render() -> None:
     r = Run()
     refresh_prices(r)
     refresh_hist(r)
