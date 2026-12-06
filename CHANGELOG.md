@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- The cache no longer keeps prices of tickers that were removed from the settings (or replaced by an import).
+
 ## [1.6.0] - 2026-12-06
 
 ### Added

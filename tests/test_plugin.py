@@ -628,6 +628,34 @@ class RenderTests(unittest.TestCase):
         self.assertIn("NEW", json.loads(Path(self.pm.CACHE).read_text()))  # foreign cache entries survive
         self.assertEqual(len(self.notes), 1)
 
+    def test_cache_entries_of_removed_tickers_are_dropped(self):
+        self.write_conf()
+        self.render()
+        cache = json.loads(Path(self.pm.CACHE).read_text())
+        cache["GONE"] = dict(cache["QQQI"], ts=0)  # a ticker that was removed from the settings
+        cache["_hist"]["GONE"] = {"ts": 1}
+        Path(self.pm.CACHE).write_text(json.dumps(cache))
+        inner = self.pm.get_chart.side_effect
+
+        def chart(symbol, params):
+            if "range=1d" in params and symbol == "QQQI":  # a ticker is added while the refresh is in flight
+                added = json.loads(Path(self.pm.CACHE).read_text())
+                added["NEW"] = dict(added["QQQI"])
+                Path(self.pm.CACHE).write_text(json.dumps(added))
+            return inner(symbol, params)
+
+        cache = json.loads(Path(self.pm.CACHE).read_text())
+        for sym in ("QQQI", "BTC-USD"):
+            cache[sym]["ts"] = 0  # due for a refresh
+        Path(self.pm.CACHE).write_text(json.dumps(cache))
+        with mock.patch.object(self.pm, "get_chart", side_effect=chart):
+            self.render()
+        saved = json.loads(Path(self.pm.CACHE).read_text())
+        self.assertNotIn("GONE", saved)
+        self.assertNotIn("GONE", saved["_hist"])
+        self.assertIn("NEW", saved)  # not seen as unused by this run, so it survives
+        self.assertTrue({"QQQI", "BTC-USD", "_alerts"} <= set(saved))
+
     def test_menu_click_keeps_alerts_removed_by_a_refresh(self):
         self.write_conf()
         conf = json.loads(Path(self.pm.CONF).read_text())

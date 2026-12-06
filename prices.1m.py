@@ -1496,6 +1496,8 @@ class Run:
         self.conf_dirty = False
         self.upd_checked = False
         syms = [t["sym"] for t in self.conf["tickers"]]
+        # prices of tickers that are no longer in the settings (removed, or replaced by an import)
+        self.dropped = [k for k in self.cache if not k.startswith("_") and k not in syms]
         for name, store in (("_fail", self.fails), ("_hist", self.hist), ("_hfail", self.hfails)):
             for k in [k for k in store if k not in syms]:
                 del store[k]
@@ -1707,6 +1709,8 @@ def persist(r: Run) -> None:
             merged = {}
         for sym in r.fresh:
             merged[sym] = r.cache[sym]
+        for sym in r.dropped:  # only what this run saw as unused: a ticker added meanwhile is not touched
+            merged.pop(sym, None)
         for name, store in (("_fail", r.fails), ("_hist", r.hist), ("_hfail", r.hfails), ("_fx", r.fx)):
             target = dict_of(merged, name)
             for kind, sym in r.changed:
