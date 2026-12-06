@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- A log file, `~/.cache/swiftbar_prices.log` (private, rotated at 100 KB), with unexpected errors and tracebacks:
+  unreadable or corrupt config/cache, failed saves, bad data from Yahoo, failed updates and crashes.
+  `SWIFTBAR_PRICES_DEBUG=1` also logs routine failures (network, rate limits).
+
+### Changed
+- Internal: the silent `except Exception: pass` blocks in storage, language detection and locking are narrowed to
+  the errors they expect and log the rest.
+
 ## [1.4.2] - 2026-12-06
 
 ### Changed

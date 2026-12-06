@@ -326,7 +326,42 @@ class StorageTests(unittest.TestCase):
         self.pm.save_json(self.pm.CACHE, {"a": 1})
         self.pm.save_json(self.pm.CACHE, {"bad": object()})  # not serializable
         self.assertEqual(json.loads(Path(self.pm.CACHE).read_text()), {"a": 1})
-        self.assertEqual(os.listdir(os.path.dirname(self.pm.CACHE)), [os.path.basename(self.pm.CACHE)])
+        names = sorted(os.listdir(os.path.dirname(self.pm.CACHE)))
+        self.assertEqual(names, [os.path.basename(self.pm.CACHE), os.path.basename(self.pm.LOG)])  # no temp files
+        self.assertIn("cannot save", Path(self.pm.LOG).read_text())
+
+    def test_unreadable_files_are_logged_but_missing_ones_are_not(self):
+        self.assertEqual(self.pm.load_json(self.pm.CONF, "d"), "d")
+        self.assertFalse(os.path.exists(self.pm.LOG))
+        os.makedirs(os.path.dirname(self.pm.CONF))
+        Path(self.pm.CONF).write_text("{not json")
+        self.assertEqual(self.pm.load_json(self.pm.CONF, "d"), "d")
+        self.assertIn("cannot read", Path(self.pm.LOG).read_text())
+
+    def test_log_is_private_rotated_and_verbose_lines_need_the_env_var(self):
+        with mock.patch.dict(os.environ, {self.pm.DEBUG_ENV: ""}):
+            self.pm.log("routine", verbose=True)
+        self.assertFalse(os.path.exists(self.pm.LOG))
+        with mock.patch.dict(os.environ, {self.pm.DEBUG_ENV: "1"}):
+            self.pm.log("routine", verbose=True)
+        self.assertIn("routine", Path(self.pm.LOG).read_text())
+        self.assertEqual(stat.S_IMODE(os.stat(self.pm.LOG).st_mode), 0o600)
+        with mock.patch.object(self.pm, "LOG_MAX", 50):
+            self.pm.log("x" * 100)
+            self.pm.log("fresh")
+        self.assertIn("x" * 100, Path(self.pm.LOG + ".1").read_text())
+        self.assertNotIn("x" * 100, Path(self.pm.LOG).read_text())
+
+    def test_log_includes_the_traceback_and_never_raises(self):
+        try:
+            raise ValueError("boom")
+        except ValueError:
+            self.pm.log("failed", exc=True)
+        text = Path(self.pm.LOG).read_text()
+        self.assertIn("failed", text)
+        self.assertIn("ValueError: boom", text)
+        with mock.patch.object(self.pm, "LOG", os.path.join(self.home, "no", "\0bad")):
+            self.pm.log("nowhere to write")  # must not raise
 
     def test_concurrent_saves_never_corrupt_the_file(self):
         def worker(n):

@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -37,6 +38,9 @@ HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config", "swiftbar_prices.json")
 CACHE = os.path.join(HOME, ".cache", "swiftbar_prices.json")
 BACKUP = os.path.join(HOME, ".cache", "swiftbar_prices.previous.py")  # previous version, for manual rollback
+LOG = os.path.join(HOME, ".cache", "swiftbar_prices.log")
+LOG_MAX = 100_000  # bytes; the log is rotated once into LOG + ".1", so it never grows past about twice this
+DEBUG_ENV = "SWIFTBAR_PRICES_DEBUG"  # set to 1 to also log routine failures (network, rate limits)
 SCRIPT = os.path.abspath(__file__)
 HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
 UA = "Mozilla/5.0"  # Yahoo rejects long browser-like User-Agent strings with HTTP 429
@@ -443,8 +447,8 @@ def system_lang() -> str:
             m = re.search(r'\(\s*"?([A-Za-z]{2,3})', out)
             if m and m.group(1).lower() in ("ru", "sr", "ro"):
                 _SYSTEM_LANG = m.group(1).lower()
-        except Exception:  # noqa: S110 - language detection is best-effort
-            pass
+        except (OSError, subprocess.SubprocessError) as e:  # language detection is best-effort
+            log(f"cannot detect the system language: {e!r}", verbose=True)
     return _SYSTEM_LANG
 
 
@@ -474,12 +478,36 @@ def clean_currency(c: Any) -> str:
     return c if isinstance(c, str) and re.fullmatch(r"[A-Z]{3}", c) else "USD"
 
 
+# ---------- logging ----------
+def log(msg: str, exc: bool = False, verbose: bool = False) -> None:
+    """Append a line to the log file (with the current traceback if `exc`). `verbose` messages, such as expected
+    network failures, are only written when SWIFTBAR_PRICES_DEBUG=1. Logging never raises."""
+    if verbose and os.environ.get(DEBUG_ENV) != "1":
+        return
+    line = f"{datetime.now():%Y-%m-%d %H:%M:%S} v{__version__} {msg}\n"
+    if exc:
+        line += traceback.format_exc()
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with contextlib.suppress(OSError):  # no log yet
+            if os.path.getsize(LOG) > LOG_MAX:
+                os.replace(LOG, LOG + ".1")
+        fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a") as f:
+            f.write(line)
+    except (OSError, ValueError):
+        return  # nowhere to write: nothing more to do
+
+
 # ---------- storage ----------
 def load_json(path: str, default: Any) -> Any:
     try:
         with open(path) as f:
             return json.load(f)
-    except Exception:
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError) as e:  # unreadable or corrupt (a ValueError also covers bad JSON and bad encoding)
+        log(f"cannot read {path}: {e!r}")
         return default
 
 
@@ -494,8 +522,8 @@ def save_json(path: str, data: Any) -> None:
             json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
         tmp = None
-    except Exception:  # noqa: S110 - saving is best-effort; the next run retries
-        pass
+    except (OSError, TypeError, ValueError) as e:  # saving is best-effort; the next run retries
+        log(f"cannot save {path}: {e!r}")
     finally:
         if tmp:
             with contextlib.suppress(OSError):
@@ -519,10 +547,11 @@ def locked(timeout=10.0):
                 break
             except OSError:
                 if time.monotonic() >= deadline:
+                    log("could not take the lock in time, going on without it")
                     break
                 time.sleep(0.05)
-    except OSError:  # noqa: S110 - locking is best-effort
-        pass
+    except OSError as e:  # locking is best-effort
+        log(f"cannot create the lock file: {e!r}")
     try:
         yield
     finally:
@@ -591,6 +620,7 @@ class FetchError(Exception):
 
 
 def data_error(e: Exception) -> FetchError:
+    log(f"unexpected data from Yahoo: {e!r}", exc=True)
     return FetchError(tr("data error ({kind})", kind=e.__class__.__name__))
 
 
@@ -622,6 +652,7 @@ def get_chart(symbol: str, params: str) -> dict[str, Any]:
             ).stdout
             return json.loads(out)["chart"]["result"][0]
         except subprocess.CalledProcessError as e:
+            log(f"curl exit code {e.returncode} for {symbol} via {host}", verbose=True)
             if e.returncode in NET_CODES:
                 raise FetchError(tr("no network"), True) from e  # the other host is just as unreachable
             elif e.returncode == 22:
@@ -629,8 +660,9 @@ def get_chart(symbol: str, params: str) -> dict[str, Any]:
             else:
                 last = FetchError(tr("curl error {code}", code=e.returncode))
         except subprocess.TimeoutExpired as e:
+            log(f"timeout for {symbol} via {host}", verbose=True)
             raise FetchError(tr("timeout"), True) from e
-        except Exception as e:
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as e:  # curl missing, bad or unexpected JSON
             last = data_error(e)
     raise last
 
@@ -870,8 +902,8 @@ def install_release(tag: str) -> None:
     try:
         os.makedirs(os.path.dirname(BACKUP), exist_ok=True)  # kept outside the plugin folder: SwiftBar runs files there
         shutil.copy2(SCRIPT, BACKUP)
-    except OSError:  # noqa: S110 - the backup is a convenience
-        pass
+    except OSError as e:  # the backup is a convenience
+        log(f"cannot back up the current version: {e!r}")
     os.replace(tmp, SCRIPT)
 
 
@@ -1130,7 +1162,8 @@ def add_or_change(conf: Conf, old: Ticker | None, sym: str) -> None:
     else:
         try:
             entry = fetch(v)
-        except Exception:
+        except Exception as e:
+            log(f"cannot add {v}: {e!r}", verbose=True)
             message(tr("Could not fetch data for “{sym}”. Check the ticker on finance.yahoo.com", sym=v))
             return
         new: Ticker = {"sym": v, "icon": v, "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []}
@@ -1164,7 +1197,8 @@ def cmd_update(conf: Conf, sym: str, opt: str) -> None:
         try:
             install_release(tag)
             message(tr("Updated to {v}", v=tag))
-        except Exception:
+        except Exception as e:
+            log(f"update to {tag} failed: {e!r}", exc=True)
             message(tr("Update failed. Try again later or reinstall from github.com/{repo}", repo=REPO))
 
 
@@ -1228,6 +1262,7 @@ def fetch_all(fn: Callable[[str], Any], syms: list[str]) -> dict[str, Any]:
         try:
             return fn(sym)
         except FetchError as e:
+            log(f"{sym}: {e}", verbose=True)
             return e
 
     if len(syms) < 2:
@@ -1354,8 +1389,8 @@ def check_update(r: Run) -> None:
         r.upd["ts"] = r.now
         try:
             r.upd["tag"] = fetch_latest_tag()
-        except Exception:  # noqa: S110 - offline or rate-limited: try again next time
-            pass
+        except Exception as e:  # offline or rate-limited: try again next time
+            log(f"cannot check for a new release: {e!r}", verbose=True)
 
 
 def send_notifications(r: Run) -> None:
@@ -1711,7 +1746,11 @@ def render() -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        handle(sys.argv[1:])
-    else:
-        render()
+    try:
+        if len(sys.argv) > 1:
+            handle(sys.argv[1:])
+        else:
+            render()
+    except Exception as e:
+        log(f"crashed: {e!r}", exc=True)
+        raise

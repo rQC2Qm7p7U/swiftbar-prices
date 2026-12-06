@@ -127,6 +127,18 @@ normally edited through the menu. Cached quotes are stored in `~/.cache/swiftbar
 The refresh rate of the plugin itself is set by the file name (`prices.1m.py` = every minute);
 per-ticker intervals are applied on top of it.
 
+## Troubleshooting
+
+Unexpected problems (an unreadable config, a failed save, unexpected data from Yahoo, a crash, a failed update) are
+written to `~/.cache/swiftbar_prices.log` (mode `0600`, rotated at 100 KB into `swiftbar_prices.log.1`). Expected
+failures such as being offline or rate-limited are only logged when you run the plugin from a terminal with debugging on:
+
+```sh
+SWIFTBAR_PRICES_DEBUG=1 python3 prices.1m.py >/dev/null; tail ~/.cache/swiftbar_prices.log
+```
+
+Please attach the relevant log lines (they may name tickers, but never your quantities or buy prices) to bug reports.
+
 ## Privacy and security
 
 - All data stays on your Mac. The plugin only talks to Yahoo Finance (prices) and GitHub (update check) over
