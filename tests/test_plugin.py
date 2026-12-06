@@ -258,12 +258,36 @@ class RenderTests(unittest.TestCase):
         self.assertIn("Прибыль", text)
         self.assertIn("Дивиденд", text)
 
+    def test_serbian_latin_ui(self):
+        self.write_conf(lang="sr")
+        text = "\n".join(self.render())
+        self.assertIn("⚙︎ Podešavanja", text)
+        self.assertIn("Dobit/gubitak", text)
+        self.assertIn("Dividenda", text)
+        self.assertIn("Srpski (latinica)", text)
+
+    def test_romanian_ui(self):
+        self.write_conf(lang="ro")
+        text = "\n".join(self.render())
+        self.assertIn("⚙︎ Setări", text)
+        self.assertIn("Profit/pierdere", text)
+        self.assertIn("Dividend", text)
+        self.assertIn("Română", text)
+
+    def test_translations_cover_the_same_keys(self):
+        for table in (self.pm.SR, self.pm.RO):
+            self.assertEqual(set(table), set(self.pm.RU))
+
     def test_language_setting_persists(self):
         self.write_conf()
         self.pm.handle(["set_lang", "ru"])
         self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "ru")
+        self.pm.handle(["set_lang", "sr"])
+        self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "sr")
+        self.pm.handle(["set_lang", "ro"])
+        self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "ro")
         self.pm.handle(["set_lang", "bogus"])  # invalid values are ignored
-        self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "ru")
+        self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "ro")
 
     def test_private_file_permissions(self):
         self.write_conf()

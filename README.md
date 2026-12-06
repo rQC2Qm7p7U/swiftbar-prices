@@ -39,7 +39,7 @@ Dropdown:   Ⓠ QQQI   $49.00   ▼ 2.20%
   (one-shot, direction detected automatically) and new dividends. Pick any macOS system sound.
 - **Rate-limit friendly** - per-ticker refresh interval (default: crypto 1 min, stocks/ETFs 1 h),
   back-off after failures, cached data when the network is down (`~` marker, `⚠︎ no network`).
-- **English and Russian UI** - follows the macOS language by default, switchable in the settings.
+- **English, Russian, Serbian (Latin) and Romanian UI** - follows the macOS language by default, switchable in the settings.
 - **Everything in the menu** - add/remove tickers, edit quantities, icons, intervals and alerts
   without touching a file.
 
@@ -68,7 +68,7 @@ Open the menu and go to **⚙︎ Settings**:
 | --- | --- |
 | Indicator style | 🟢/🔴 before the icon, instead of the icon, or off |
 | Show total in bar | Toggles `Σ $…` (needs quantities) |
-| Language | Auto (follows macOS), English or Русский |
+| Language | Auto (follows macOS), English, Русский, Srpski (latinica) or Română |
 | Notifications | Daily-move alerts, threshold in %, new-dividend alerts |
 | Notification sound | Any macOS system sound, or none |
 | *Per ticker* | Quantity, average buy price, icon, show in bar, price-level alerts, refresh interval, remove |
@@ -90,7 +90,7 @@ normally edited through the menu. Cached quotes are stored in `~/.cache/swiftbar
     {"sym": "QQQI", "icon": "Ⓠ", "qty": 100, "cost": 50.5, "bar": true,
      "interval": null, "alerts": [{"dir": "above", "price": 55}]}
   ],
-  "lang": "auto",          // "auto" | "en" | "ru"
+  "lang": "auto",          // "auto" | "en" | "ru" | "sr" | "ro"
   "bar_style": "dot",      // "dot" | "replace" | "off"
   "show_total": true,
   "alerts": true, "alert_pct": 5.0,
