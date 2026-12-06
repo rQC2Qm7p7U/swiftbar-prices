@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-06
+
+### Changed
+- The language menu is always titled "🌐 Language" in every UI language, so it stays easy to find.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added
@@ -39,7 +44,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - HTTPS-only, size-capped `curl` requests; no shell invocation.
 - Validation of tickers and sanitization of icons/currency codes in menu output and AppleScript.
 
-[Unreleased]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/rQC2Qm7p7U/swiftbar-prices/compare/v1.0.0...v1.0.1

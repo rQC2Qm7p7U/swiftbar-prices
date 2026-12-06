@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # <xbar.title>Prices: QQQI, BTC and more</xbar.title>
-# <xbar.version>v1.1.0</xbar.version>
+# <xbar.version>v1.1.1</xbar.version>
 # <xbar.desc>Stock, ETF and crypto prices in the menu bar: portfolio, P/L, dividends, alerts and settings</xbar.desc>
 # <xbar.dependencies>python3, curl</xbar.dependencies>
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
@@ -20,7 +20,7 @@ import time
 import urllib.parse
 from datetime import datetime
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config", "swiftbar_prices.json")
@@ -93,7 +93,7 @@ RU = {
     "Notification threshold: {pct}% …": "Порог уведомлений: {pct}% …",
     "Notifications for new dividends": "Уведомления о новых дивидендах",
     "Notification sound": "Звук уведомлений", "No sound": "Без звука",
-    "Language": "Язык", "Auto (system)": "Авто (как в системе)",
+    "Auto (system)": "Авто (как в системе)",
     "Quantity: {v} …": "Количество: {v} …", "not set": "не задано",
     "Average buy price: {v} …": "Средняя цена покупки: {v} …",
     "Average buy price: not set …": "Средняя цена покупки: не задана …",
@@ -170,7 +170,7 @@ SR = {
     "Notification threshold: {pct}% …": "Prag obaveštenja: {pct}% …",
     "Notifications for new dividends": "Obaveštenja o novim dividendama",
     "Notification sound": "Zvuk obaveštenja", "No sound": "Bez zvuka",
-    "Language": "Jezik", "Auto (system)": "Automatski (prema sistemu)",
+    "Auto (system)": "Automatski (prema sistemu)",
     "Quantity: {v} …": "Količina: {v} …", "not set": "nije postavljeno",
     "Average buy price: {v} …": "Prosečna kupovna cena: {v} …",
     "Average buy price: not set …": "Prosečna kupovna cena: nije postavljena …",
@@ -250,7 +250,7 @@ RO = {
     "Notification threshold: {pct}% …": "Pragul notificărilor: {pct}% …",
     "Notifications for new dividends": "Notificări pentru dividende noi",
     "Notification sound": "Sunet de notificare", "No sound": "Fără sunet",
-    "Language": "Limbă", "Auto (system)": "Automat (conform sistemului)",
+    "Auto (system)": "Automat (conform sistemului)",
     "Quantity: {v} …": "Cantitate: {v} …", "not set": "nespecificat",
     "Average buy price: {v} …": "Preț mediu de cumpărare: {v} …",
     "Average buy price: not set …": "Preț mediu de cumpărare: nespecificat …",
@@ -944,8 +944,10 @@ def render():
     print(f"----{tr('No sound')} | {act('set_sound', 'off')}" + chk(not conf.get("sound")))
     for snd in SOUNDS:
         print(f"----{snd} | {act('set_sound', snd)}" + chk(conf.get("sound") == snd))
-    print("--" + tr("Language"))
-    for key, name in (("auto", tr("Auto (system)")), ("en", "English"), ("ru", "Русский"), ("sr", "Srpski (latinica)"), ("ro", "Română")):
+    print("--🌐 Language")  # always English, so it is findable in any UI language
+    names = (("auto", tr("Auto (system)")), ("en", "English"), ("ru", "Русский"),
+             ("sr", "Srpski (latinica)"), ("ro", "Română"))
+    for key, name in names:
         print(f"----{name} | {act('set_lang', key)}" + chk(conf.get("lang", "auto") == key))
     print("-----")
     for t in conf["tickers"]:

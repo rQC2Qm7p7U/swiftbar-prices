@@ -274,6 +274,11 @@ class RenderTests(unittest.TestCase):
         self.assertIn("Dividend", text)
         self.assertIn("Română", text)
 
+    def test_language_menu_title_is_always_english(self):
+        for lang in ("en", "ru", "sr", "ro"):
+            self.write_conf(lang=lang)
+            self.assertIn("--🌐 Language", self.render(), lang)
+
     def test_translations_cover_the_same_keys(self):
         for table in (self.pm.SR, self.pm.RO):
             self.assertEqual(set(table), set(self.pm.RU))
