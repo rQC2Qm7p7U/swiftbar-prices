@@ -6,15 +6,22 @@ Thanks for your interest! Bug reports, ideas and pull requests are welcome.
 
 1. Fork and clone the repository.
 2. Run the tests: `python3 -m unittest discover -s tests -v` (no dependencies needed).
-3. Lint and format: `pip install ruff && ruff check . && ruff format .`
-4. To try changes in SwiftBar, run `./install.sh` and refresh the plugin.
+3. Lint, format and type-check: `pip install ruff mypy && ruff check . && ruff format . && mypy prices.1m.py`
+4. Coverage (CI fails below 90%): `pip install coverage && coverage run -m unittest discover -s tests && coverage report`
+5. To try changes in SwiftBar, run `./install.sh` and refresh the plugin.
 
 ## Guidelines
 
 - Keep the plugin a **single file** with **no third-party dependencies** (Python 3.9+ and system `curl`).
 - Never invoke a shell; pass argument lists to `subprocess`.
 - Validate or sanitize anything user-supplied or fetched before printing it into a menu line.
-- Add or update tests for behavior changes; keep the network mocked in tests.
+- Add or update tests for behavior changes; keep the network, dialogs, notifications and sounds mocked in tests.
+- Add type hints to new functions (`mypy` runs in CI); the code must still run on Python 3.9, so no `match` and no
+  runtime use of `X | Y` outside annotations.
+- Menu commands are small functions registered with `@command` / `@ticker_command`; add new ones that way and add
+  their menu line in `print_settings`. Every new user-visible string needs `ru`, `sr` and `ro` translations
+  (a test checks that the key sets and placeholders match).
+- Unexpected errors go to the log with `log(...)`, never into a silent `except: pass`.
 - Update `CHANGELOG.md` under "Unreleased".
 - Use clear, imperative commit messages (e.g. "Add 5-day sparkline").
 

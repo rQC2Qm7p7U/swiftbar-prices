@@ -30,7 +30,8 @@ Dropdown:   Ⓠ QQQI   $49.00   ▼ 2.20%
 - **Compact menu bar** - an icon and a short price per ticker (`₿ 42.7` means $42,7xx), optional 🟢/🔴
   indicator and an optional total portfolio value (`Σ $15.6k`).
 - **Portfolio** - quantity and average buy price per ticker; value, daily change and profit/loss per
-  position and in total.
+  position and in total. Positions in other currencies (EUR, GBP, ...) are converted to USD in the total, and
+  London pence, South African cents and Israeli agorot are shown in pounds, rand and shekels.
 - **Market context** - 1-week / 1-month / 1-year change, distance from the 52-week high, and market
   state (open, pre-market, post-market, closed) with extended-hours price.
 - **Dividends** - last payment, estimated next ex-date, trailing-12-month yield and projected annual
@@ -41,7 +42,7 @@ Dropdown:   Ⓠ QQQI   $49.00   ▼ 2.20%
   back-off after failures, cached data when the network is down (`~` marker, `⚠︎ no network`).
 - **English, Russian, Serbian (Latin) and Romanian UI** - follows the macOS language by default, switchable in the settings.
 - **Everything in the menu** - add/remove tickers, edit quantities, icons, intervals and alerts
-  without touching a file.
+  without touching a file, and export or import all settings to move to another Mac.
 
 ## Requirements
 
