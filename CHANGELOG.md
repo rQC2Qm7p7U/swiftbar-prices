@@ -7,8 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- *Export settings …* and *Import settings …* in the settings menu. The export is a JSON file (private, mode `0600`);
+  an import is validated and sanitized like a hand-edited config, refuses files that are not settings, asks for
+  confirmation and keeps a copy of the previous settings in `~/.cache/swiftbar_prices.config.previous.json`.
 - Under the portfolio total the menu now lists the exchange rates used for positions in other currencies
   (`↳ Converted to USD at: 1 EUR = $1.1000, 1 GBP = $1.2500`), so it is clear that the total is converted.
+
+### Fixed
+- An unknown `lang` value in the config (typo, hand edit, import) is reset to `auto`.
 
 ## [1.5.2] - 2026-12-06
 

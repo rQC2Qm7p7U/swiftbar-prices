@@ -43,6 +43,7 @@ HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config", "swiftbar_prices.json")
 CACHE = os.path.join(HOME, ".cache", "swiftbar_prices.json")
 BACKUP = os.path.join(HOME, ".cache", "swiftbar_prices.previous.py")  # previous version, for manual rollback
+CONF_BACKUP = os.path.join(HOME, ".cache", "swiftbar_prices.config.previous.json")  # settings before an import
 LOG = os.path.join(HOME, ".cache", "swiftbar_prices.log")
 LOG_MAX = 100_000  # bytes; the log is rotated once into LOG + ".1", so it never grows past about twice this
 DEBUG_ENV = "SWIFTBAR_PRICES_DEBUG"  # set to 1 to also log routine failures (network, rate limits)
@@ -226,6 +227,26 @@ RU = {
     "⬆ Update to {v} …": "⬆ Обновить до {v} …",
     "Version {v}": "Версия {v}",
     "Add ticker …": "Добавить тикер …", "Refresh now": "Обновить сейчас",
+    "Export settings …":
+        "Экспорт настроек …",
+    "Import settings …":
+        "Импорт настроек …",
+    "Export settings":
+        "Экспорт настроек",
+    "Select a settings file to import":
+        "Выберите файл настроек для импорта",
+    "Could not write the file":
+        "Не удалось записать файл",
+    "Settings exported to “{name}”":
+        "Настройки сохранены в «{name}»",
+    "This file has no valid settings":
+        "В этом файле нет корректных настроек",
+    "Import {n} tickers from “{name}” and replace your current settings? A copy of the current ones is kept.":
+        "Импортировать тикеров: {n} из «{name}» и заменить текущие настройки? Копия текущих сохранится.",
+    "Import":
+        "Импортировать",
+    "Settings imported: {n} tickers":
+        "Настройки импортированы, тикеров: {n}",
     # notifications
     "Price {price} (threshold {th}%)": "Цена {price} (порог {th}%)",
     "{icon} {sym} reached {price}": "{icon} {sym} достиг {price}", "Now {price}": "Сейчас {price}",
@@ -319,6 +340,26 @@ SR = {
     "⬆ Update to {v} …": "⬆ Ažuriraj na {v} …",
     "Version {v}": "Verzija {v}",
     "Add ticker …": "Dodaj simbol …", "Refresh now": "Osveži odmah",
+    "Export settings …":
+        "Izvezi podešavanja …",
+    "Import settings …":
+        "Uvezi podešavanja …",
+    "Export settings":
+        "Izvoz podešavanja",
+    "Select a settings file to import":
+        "Izaberite datoteku podešavanja za uvoz",
+    "Could not write the file":
+        "Nije moguće upisati datoteku",
+    "Settings exported to “{name}”":
+        "Podešavanja su izvezena u „{name}”",
+    "This file has no valid settings":
+        "Ova datoteka ne sadrži važeća podešavanja",
+    "Import {n} tickers from “{name}” and replace your current settings? A copy of the current ones is kept.":
+        "Uvezi simbola: {n} iz „{name}” i zameni trenutna podešavanja? Kopija trenutnih se čuva.",
+    "Import":
+        "Uvezi",
+    "Settings imported: {n} tickers":
+        "Podešavanja su uvezena, simbola: {n}",
     # notifications
     "Price {price} (threshold {th}%)": "Cena {price} (prag {th}%)",
     "{icon} {sym} reached {price}": "{icon} {sym}: dostignuto {price}", "Now {price}": "Sada {price}",
@@ -414,6 +455,26 @@ RO = {
     "⬆ Update to {v} …": "⬆ Actualizează la {v} …",
     "Version {v}": "Versiunea {v}",
     "Add ticker …": "Adaugă simbol …", "Refresh now": "Actualizează acum",
+    "Export settings …":
+        "Exportă setările …",
+    "Import settings …":
+        "Importă setările …",
+    "Export settings":
+        "Exportul setărilor",
+    "Select a settings file to import":
+        "Selectați fișierul de setări de importat",
+    "Could not write the file":
+        "Nu s-a putut scrie fișierul",
+    "Settings exported to “{name}”":
+        "Setările au fost exportate în „{name}”",
+    "This file has no valid settings":
+        "Acest fișier nu conține setări valide",
+    "Import {n} tickers from “{name}” and replace your current settings? A copy of the current ones is kept.":
+        "Importați {n} simboluri din „{name}” și înlocuiți setările curente? O copie a celor curente este păstrată.",
+    "Import":
+        "Importă",
+    "Settings imported: {n} tickers":
+        "Setările au fost importate, simboluri: {n}",
     # notifications
     "Price {price} (threshold {th}%)": "Preț {price} (prag {th}%)",
     "{icon} {sym} reached {price}": "{icon} {sym}: s-a atins {price}", "Now {price}": "Acum {price}",
@@ -539,8 +600,8 @@ def load_json(path: str, default: Any) -> Any:
         return default
 
 
-def save_json(path: str, data: Any) -> None:
-    """Atomic write through a unique temp file, so concurrent runs never share or corrupt it."""
+def write_json(path: str, data: Any) -> None:
+    """Atomic write through a unique temp file, so concurrent runs never share or corrupt it. Raises on failure."""
     tmp = None
     try:
         directory = os.path.dirname(path)
@@ -550,12 +611,18 @@ def save_json(path: str, data: Any) -> None:
             json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
         tmp = None
-    except (OSError, TypeError, ValueError) as e:  # saving is best-effort; the next run retries
-        log(f"cannot save {path}: {e!r}")
     finally:
         if tmp:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
+
+
+def save_json(path: str, data: Any) -> None:
+    """write_json() that only logs a failure: saving is best-effort, the next run retries."""
+    try:
+        write_json(path, data)
+    except (OSError, TypeError, ValueError) as e:
+        log(f"cannot save {path}: {e!r}")
 
 
 @contextlib.contextmanager
@@ -614,6 +681,8 @@ def clean_conf(conf: Any) -> Conf:
     for k in ("show_total", "alerts", "div_alerts"):
         if not isinstance(conf[k], bool):
             conf[k] = DEFAULT_CONF[k]
+    if conf["lang"] not in ("auto",) + LANGS:
+        conf["lang"] = DEFAULT_CONF["lang"]
     if conf["bar_style"] not in ("dot", "replace", "off"):
         conf["bar_style"] = DEFAULT_CONF["bar_style"]
     conf["alert_pct"] = clean_num(conf["alert_pct"], DEFAULT_CONF["alert_pct"], positive=True)
@@ -962,6 +1031,16 @@ def ask(prompt: str, default: str = "") -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def choose_file(prompt: str, save_as: str | None = None) -> str | None:
+    """Let the user pick a file to open, or, with `save_as` (a suggested name), a file to save to. None = cancelled."""
+    if save_as is None:
+        script = f'POSIX path of (choose file with prompt "{esc(prompt)}" of type {{"public.json"}})'
+    else:
+        script = f'POSIX path of (choose file name with prompt "{esc(prompt)}" default name "{esc(save_as)}")'
+    r = subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, text=True)
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
 def confirm(prompt: str, ok_label: str) -> bool:
     cancel = tr("Cancel")
     script = (
@@ -1262,6 +1341,66 @@ def cmd_refresh_now(conf: Conf, sym: str, opt: str) -> None:
         cache["_fail"] = {}
         cache.pop("_update", None)  # also look for a new release again
         save_json(CACHE, cache)
+
+
+EXPORT_NAME = "swiftbar-prices-settings.json"
+IMPORT_MAX = 1_000_000  # bytes: a settings file is a few KB, anything much bigger is not one
+
+
+def read_settings_file(path: str) -> Conf | None:
+    """The cleaned settings in a JSON file, or None if it is not a usable settings file (or has no tickers)."""
+    try:
+        if os.path.getsize(path) > IMPORT_MAX:
+            return None
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("tickers"), list):
+        return None
+    conf = clean_conf(data)
+    return conf if conf["tickers"] else None
+
+
+@command("export_conf", save=False)
+def cmd_export_conf(conf: Conf, sym: str, opt: str) -> None:
+    path = choose_file(tr("Export settings"), save_as=EXPORT_NAME)
+    if not path:
+        return
+    if not path.lower().endswith(".json"):
+        path += ".json"
+    try:
+        write_json(path, conf)
+    except (OSError, TypeError, ValueError) as e:
+        log(f"cannot export the settings to {path}: {e!r}")
+        message(tr("Could not write the file"))
+        return
+    message(tr("Settings exported to “{name}”", name=os.path.basename(path)))
+
+
+@command("import_conf", save=False)
+def cmd_import_conf(conf: Conf, sym: str, opt: str) -> None:
+    path = choose_file(tr("Select a settings file to import"))
+    if not path:
+        return
+    new = read_settings_file(path)
+    if new is None:
+        message(tr("This file has no valid settings"))
+        return
+    n, name = len(new["tickers"]), os.path.basename(path)
+    question = tr(
+        "Import {n} tickers from “{name}” and replace your current settings? A copy of the current ones is kept.",
+        n=n,
+        name=name,
+    )
+    if not confirm(question, tr("Import")):
+        return
+    with locked():
+        with contextlib.suppress(OSError):  # the copy is a safety net, not a requirement
+            os.makedirs(os.path.dirname(CONF_BACKUP), exist_ok=True)
+            shutil.copy2(CONF, CONF_BACKUP)
+        save_json(CONF, new)
+    message(tr("Settings imported: {n} tickers", n=n))
 
 
 def handle(args: list[str]) -> None:
@@ -1833,6 +1972,8 @@ def print_settings(r: Run) -> None:
         print_ticker_settings(r, t)
     print("-----")
     print(f"--{tr('Add ticker …')} | {act('add')}")
+    print(f"--{tr('Export settings …')} | {act('export_conf')}")
+    print(f"--{tr('Import settings …')} | {act('import_conf')}")
     print(f"--{tr('Refresh now')} | {act('refresh_now')}")
     print(f"--{tr('Version {v}', v=__version__)} | href=https://github.com/{REPO}/releases")
 

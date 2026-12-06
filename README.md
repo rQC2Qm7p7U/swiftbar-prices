@@ -98,11 +98,17 @@ Open the menu and go to **⚙︎ Settings**:
 | Notification sound | Any macOS system sound, or none |
 | *Per ticker* | Quantity, average buy price, icon, show in bar, price-level alerts, refresh interval, remove |
 | Add ticker | Any Yahoo Finance symbol, e.g. `ETH-USD`, `SPY`, `AAPL`, `^GSPC` |
+| Export / import settings | Save all settings (tickers, positions, alerts) to a JSON file, or load them from one, e.g. on a new Mac |
 | Refresh now | Bypasses the refresh intervals once |
 
 **Price alerts.** Enter a full price such as `40000`. The plugin notes which side of the level the
 current price is on and notifies once when the price reaches it from either direction, then
 removes the level.
+
+**Moving to another Mac.** *Export settings …* saves your settings to a file you choose (mode `0600`, since it
+contains your holdings); *Import settings …* on the other Mac loads it. An import is validated like a hand-edited
+config, asks for confirmation, replaces the current settings and keeps a copy of them in
+`~/.cache/swiftbar_prices.config.previous.json`. Cached prices are not part of the export.
 
 ## Configuration
 
