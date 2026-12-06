@@ -165,7 +165,8 @@ delayed, incomplete or wrong. Use at your own risk. Not affiliated with Yahoo or
 
 ```sh
 python3 -m unittest discover -s tests -v    # no third-party dependencies
-pip install ruff && ruff check . && ruff format --check .
+pip install ruff mypy && ruff check . && ruff format --check . && mypy prices.1m.py
+pip install coverage && coverage run -m unittest discover -s tests && coverage report
 ```
 
 Contributions are welcome - see [CONTRIBUTING.md](CONTRIBUTING.md) and the

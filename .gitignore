@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 .ruff_cache/
+.mypy_cache/
+.coverage
 *.tmp
 .venv/
 *.sig

@@ -7,9 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- Tests for the menu commands, dialogs, Yahoo request errors and number formatting; CI reports coverage and fails
+  below 90% (now 94%).
 - A log file, `~/.cache/swiftbar_prices.log` (private, rotated at 100 KB), with unexpected errors and tracebacks:
   unreadable or corrupt config/cache, failed saves, bad data from Yahoo, failed updates and crashes.
   `SWIFTBAR_PRICES_DEBUG=1` also logs routine failures (network, rate limits).
+
+### Fixed
+- Very small prices (SHIB, PEPE and the like) were shown as `$0.0000`; they now keep three significant digits.
+- A NaN/Infinity or non-positive price in Yahoo's response (JSON allows `NaN`) is rejected as a data error instead
+  of reaching the menu; NaN points in the yearly history are ignored.
 
 ### Changed
 - Internal: the silent `except Exception: pass` blocks in storage, language detection and locking are narrowed to

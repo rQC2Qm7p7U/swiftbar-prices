@@ -28,6 +28,18 @@ jobs:
       - run: python -m py_compile prices.1m.py
       - run: python -m unittest discover -s tests -v
 
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install coverage
+      - run: coverage run -m unittest discover -s tests
+      - run: coverage report  # fails below 90% (see pyproject.toml)
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

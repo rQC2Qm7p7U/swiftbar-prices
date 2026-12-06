@@ -22,3 +22,12 @@ python_version = "3.10"  # mypy no longer supports 3.9; the code itself still ru
 check_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+[tool.coverage.run]
+branch = true
+include = ["*/prices.1m.py"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true

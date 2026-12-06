@@ -673,6 +673,8 @@ def fetch(symbol: str) -> Entry:
         meta = res["meta"]
         price = meta["regularMarketPrice"]
         prev = meta.get("chartPreviousClose") or meta.get("previousClose") or price
+        if not (is_num(price) and price > 0 and is_num(prev)):  # json.loads also accepts NaN and Infinity
+            raise ValueError("invalid price")
         kind = "crypto" if meta.get("instrumentType") == "CRYPTOCURRENCY" else "stock"
         now = time.time()
         state, ext = "24/7", None
@@ -683,7 +685,7 @@ def fetch(symbol: str) -> Entry:
                 if per and per["start"] <= now < per["end"]:
                     state = name
             if state in ("pre", "post"):
-                closes = [x for x in res["indicators"]["quote"][0].get("close", []) if x is not None]
+                closes = [x for x in res["indicators"]["quote"][0].get("close", []) if is_num(x)]
                 ext = closes[-1] if closes else None
         return {
             "price": price,
@@ -707,7 +709,7 @@ def fetch_hist(symbol: str) -> Hist:
         stamps = res.get("timestamp") or []
         q = res["indicators"]["quote"][0]
         closes, highs = q.get("close") or [], q.get("high") or []
-        pairs = [(t, c) for t, c in zip(stamps, closes) if c is not None]
+        pairs = [(t, c) for t, c in zip(stamps, closes) if is_num(c)]
 
         def ref(days, min_age=None):
             cand = [c for t, c in pairs if t <= now - days * 86400]
@@ -723,7 +725,7 @@ def fetch_hist(symbol: str) -> Hist:
             "w": ref(7),
             "m": ref(30),
             "y": ref(365, 340),
-            "hi": max([h for h in highs if h is not None] or [0]) or None,
+            "hi": max([h for h in highs if is_num(h)] or [0]) or None,
             "divs": divs,
             "ts": now,
         }
@@ -744,12 +746,17 @@ def cs(cur: str) -> str:
     return CUR.get(cur, cur + " ")
 
 
+def price_digits(p: float) -> int:
+    """Decimals for a price below 1: 4, or more for tiny prices (SHIB, PEPE) so that 3 significant digits show."""
+    return min(10, max(4, 2 - math.floor(math.log10(p)))) if p > 0 else 4
+
+
 def fmt_bar_price(p: float) -> str:
     if p >= 10000:
         return f"{p / 1000:.1f}"
     if p >= 1000:
         return f"{p:,.0f}"
-    return f"{p:,.4f}" if p < 1 else f"{p:,.1f}"
+    return f"{p:,.{price_digits(p)}f}" if p < 1 else f"{p:,.1f}"
 
 
 BAR_MODES = ["k", "int", "full"]  # 44.8k  >  44,767  >  44,767.58
@@ -765,14 +772,14 @@ def fmt_bar(p: float, mode: str | None = None) -> str:
     if mode == "k" and p >= 1000:
         return f"{p / 1000:.1f}k"
     if mode == "full":
-        return f"{p:,.4f}" if p < 1 else f"{p:,.2f}"
+        return f"{p:,.{price_digits(p)}f}" if p < 1 else f"{p:,.2f}"
     if mode in ("k", "int"):
-        return f"{p:,.4f}" if p < 1 else f"{p:,.0f}"
+        return f"{p:,.{price_digits(p)}f}" if p < 1 else f"{p:,.0f}"
     return fmt_bar_price(p)
 
 
 def fmt_price(p: float, cur: str = "USD") -> str:
-    return f"{cs(cur)}{p:,.4f}" if p < 1 else f"{cs(cur)}{p:,.2f}"
+    return f"{cs(cur)}{p:,.{price_digits(p)}f}" if p < 1 else f"{cs(cur)}{p:,.2f}"
 
 
 def fmt_compact(v: float) -> str:
