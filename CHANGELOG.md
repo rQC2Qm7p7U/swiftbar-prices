@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-06
+
 ### Added
 - *Export settings …* and *Import settings …* in the settings menu. The export is a JSON file (private, mode `0600`);
   an import is validated and sanitized like a hand-edited config, refuses files that are not settings, asks for
