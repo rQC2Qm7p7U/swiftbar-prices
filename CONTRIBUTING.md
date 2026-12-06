@@ -31,9 +31,11 @@ key stays on the maintainer's machine; its public half is `RELEASE_PUBKEY` in `p
 
 1. Bump the version in `prices.1m.py` (header and `__version__`) and move the changelog entries under it.
 2. Run the tests, commit and push to `main`.
-3. Sign the file (asks for the key's passphrase):
-   `ssh-keygen -Y sign -f /path/to/release_key -n swiftbar-prices prices.1m.py` → writes `prices.1m.py.sig`.
-4. Tag and create the release with **both** files attached (a release without the `.sig` is never offered to users):
-   `git tag vX.Y.Z && git push origin vX.Y.Z`
-   `gh release create vX.Y.Z prices.1m.py prices.1m.py.sig --title vX.Y.Z --notes-file notes.md`
-5. Check it: `ssh-keygen -Y verify -f <(echo 'release namespaces="swiftbar-prices" <public key>') -I release -n swiftbar-prices -s prices.1m.py.sig < prices.1m.py`
+3. Run `./scripts/release.sh`. It checks that everything is pushed and the changelog has the version, runs the
+   tests, signs `prices.1m.py` (asks for the key passphrase), creates the release with the file and its `.sig`
+   (notes come from the changelog), then downloads the release and verifies the signature. The key is read from
+   `~/swiftbar_prices_github_release_key`, or from `$RELEASE_KEY`.
+
+A release without the `.sig` is never offered to users. Manually, the script does:
+`ssh-keygen -Y sign -f <key> -n swiftbar-prices prices.1m.py`, then
+`gh release create vX.Y.Z prices.1m.py prices.1m.py.sig --target main`.
