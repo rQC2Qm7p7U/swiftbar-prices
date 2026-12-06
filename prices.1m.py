@@ -30,7 +30,7 @@ import traceback
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Callable, TypedDict, cast
+from typing import Any, Callable, NamedTuple, TypedDict, cast
 
 __version__ = "1.4.3"
 
@@ -60,6 +60,7 @@ HIST_EVERY = 6 * 3600  # how often to refresh the yearly data and dividends
 MAX_PARALLEL = 6  # simultaneous Yahoo requests
 FAIL_BACKOFF = 300  # pause after a failed price request
 HIST_BACKOFF = 3600  # pause after a failed history request
+FX_EVERY = 3600  # how often to refresh the exchange rates used for the portfolio total
 NET_CODES = {6, 7, 28, 35, 52, 56}  # curl exit codes meaning "no network" / timeout
 
 DEFAULT_CONF: dict[str, Any] = {
@@ -119,6 +120,16 @@ class Entry(TypedDict):
     ext: float | None
     cur: str
     ts: float
+
+
+class Totals(NamedTuple):
+    """Portfolio totals in USD."""
+
+    total: float  # value of the positions
+    day_prev: float  # the same positions at the previous close
+    basis: float  # cost basis of the positions that have a buy price
+    basis_value: float  # current value of those positions
+    missing: list[str]  # tickers left out because no exchange rate is known yet
 
 
 class Hist(TypedDict):
@@ -181,6 +192,7 @@ RU = {
     "updated {time}, every {every}": "обновлено {time}, раз в {every}",
     " · error: {err}": " · ошибка: {err}",
     "Σ Total: {total}   {day} ({pct}) today": "Σ Всего: {total}   {day} ({pct}) за день",
+    "↳ Not in the total, no exchange rate yet: {syms}": "↳ Не вошло в итог, курс валюты пока неизвестен: {syms}",
     "Σ P/L: {pl} ({pct}) on positions with a buy price": "Σ Прибыль: {pl} ({pct}) по позициям с ценой покупки",
     # settings menu
     "⚙︎ Settings": "⚙︎ Настройки",
@@ -270,6 +282,7 @@ SR = {
     "updated {time}, every {every}": "ažurirano {time}, interval {every}",
     " · error: {err}": " · greška: {err}",
     "Σ Total: {total}   {day} ({pct}) today": "Σ Ukupno: {total}   {day} ({pct}) danas",
+    "↳ Not in the total, no exchange rate yet: {syms}": "↳ Nije u ukupnom iznosu, kurs valute još nije poznat: {syms}",
     "Σ P/L: {pl} ({pct}) on positions with a buy price":
         "Σ Dobit/gubitak: {pl} ({pct}) po pozicijama sa unetom kupovnom cenom",
     # settings menu
@@ -362,6 +375,8 @@ RO = {
     "updated {time}, every {every}": "actualizat {time}, interval {every}",
     " · error: {err}": " · eroare: {err}",
     "Σ Total: {total}   {day} ({pct}) today": "Σ Total: {total}   {day} ({pct}) azi",
+    "↳ Not in the total, no exchange rate yet: {syms}":
+        "↳ Nu intră în total, cursul valutar nu este încă cunoscut: {syms}",
     "Σ P/L: {pl} ({pct}) on positions with a buy price":
         "Σ Profit/pierdere: {pl} ({pct}) la pozițiile cu preț de cumpărare",
     # settings menu
@@ -1218,6 +1233,9 @@ def cmd_refresh_now(conf: Conf, sym: str, opt: str) -> None:
                 e["ts"] = 0
         for e in (cache.get("_hist") or {}).values():
             e["ts"] = 0
+        for e in (cache.get("_fx") or {}).values():
+            e["ts"] = 0
+            e.pop("fail", None)
         cache["_fail"] = {}
         cache.pop("_update", None)  # also look for a new release again
         save_json(CACHE, cache)
@@ -1289,6 +1307,7 @@ class Run:
         self.fails = dict_of(self.cache, "_fail")
         self.hist = dict_of(self.cache, "_hist")
         self.hfails = dict_of(self.cache, "_hfail")
+        self.fx = dict_of(self.cache, "_fx")  # {"EUR": {"rate": USD per 1 EUR, "ts": ..., "fail": ts of a failure}}
         self.upd = dict_of(self.cache, "_update")
         self.now = time.time()
         self.fresh: set[str] = set()  # tickers whose price was fetched in this run
@@ -1326,18 +1345,31 @@ class Run:
         tag = self.new_tag
         return bool(tag and (version_tuple(tag) or ()) > (version_tuple(__version__) or ()))
 
-    def totals(self) -> tuple[float, float, float, float]:
-        """(value, previous-close value, cost basis, value of the positions that have a cost) of USD positions."""
+    def usd_rate(self, cur: str) -> float | None:
+        """USD per 1 unit of `cur`: 1 for USD, the last known exchange rate otherwise (None if there is none)."""
+        if cur == "USD":
+            return 1.0
+        rate: Any = (self.fx.get(cur) or {}).get("rate")
+        return rate if is_num(rate) and rate > 0 else None
+
+    def totals(self) -> Totals:
+        """Portfolio totals in USD; positions in other currencies are converted at the latest exchange rate."""
         total = day_prev = basis = basis_value = 0.0
+        missing: list[str] = []
         for t in self.conf["tickers"]:
             e = self.entry_of(t)
-            if e and t["qty"] > 0 and e["cur"] == "USD":
-                total += t["qty"] * e["price"]
-                day_prev += t["qty"] * e["prev"]
-                if t["cost"] > 0:
-                    basis += t["qty"] * t["cost"]
-                    basis_value += t["qty"] * e["price"]
-        return total, day_prev, basis, basis_value
+            if not e or t["qty"] <= 0:
+                continue
+            rate = self.usd_rate(e["cur"])
+            if rate is None:
+                missing.append(t["sym"])
+                continue
+            total += t["qty"] * e["price"] * rate
+            day_prev += t["qty"] * e["prev"] * rate
+            if t["cost"] > 0:
+                basis += t["qty"] * t["cost"] * rate
+                basis_value += t["qty"] * e["price"] * rate
+        return Totals(total, day_prev, basis, basis_value, missing)
 
 
 # ---------- refreshing data ----------
@@ -1360,6 +1392,29 @@ def refresh_prices(r: Run) -> None:
             r.fresh.add(sym)
             r.fails.pop(sym, None)
         r.changed.add(("_fail", sym))
+
+
+def fx_symbol(cur: str) -> str:
+    return f"{cur}USD=X"
+
+
+def refresh_fx(r: Run) -> None:
+    """Fetch the USD exchange rates of the currencies that held positions are priced in (every hour)."""
+    wanted = {e["cur"] for t in r.conf["tickers"] if t["qty"] > 0 and (e := r.entry_of(t))} - {"USD"}
+    due = []
+    for cur in sorted(wanted):
+        old: dict[str, Any] = r.fx.get(cur) or {}
+        if r.now - old.get("ts", 0) < FX_EVERY - 10 or r.now - old.get("fail", 0) < FAIL_BACKOFF:
+            continue
+        due.append(cur)
+    results = fetch_all(lambda sym: fetch(sym)["price"], [fx_symbol(c) for c in due])
+    for cur in due:
+        res = results[fx_symbol(cur)]
+        if isinstance(res, FetchError):
+            r.fx[cur] = {**(r.fx.get(cur) or {}), "fail": r.now}  # keep the last known rate
+        else:
+            r.fx[cur] = {"rate": res, "ts": r.now}
+        r.changed.add(("_fx", cur))
 
 
 def refresh_hist(r: Run) -> None:
@@ -1476,7 +1531,7 @@ def persist(r: Run) -> None:
             merged = {}
         for sym in r.fresh:
             merged[sym] = r.cache[sym]
-        for name, store in (("_fail", r.fails), ("_hist", r.hist), ("_hfail", r.hfails)):
+        for name, store in (("_fail", r.fails), ("_hist", r.hist), ("_hfail", r.hfails), ("_fx", r.fx)):
             target = dict_of(merged, name)
             for kind, sym in r.changed:
                 if kind == name:
@@ -1609,7 +1664,7 @@ def print_ticker(r: Run, t: Ticker, e: Entry) -> None:
     print(f"↳ {note} | {sub}")
 
 
-def print_dropdown(r: Run, totals: tuple[float, float, float, float]) -> None:
+def print_dropdown(r: Run, totals: Totals) -> None:
     """The dropdown: one block per ticker, then the portfolio totals."""
     sub = "size=12 color=" + GRAY
     for t in r.conf["tickers"]:
@@ -1621,7 +1676,7 @@ def print_dropdown(r: Run, totals: tuple[float, float, float, float]) -> None:
             if t["sym"] in r.fails:
                 print(f"↳ {r.fails[t['sym']]['err']} | {sub}")
 
-    total, day_prev, basis, basis_value = totals
+    total, day_prev, basis, basis_value, missing = totals
     if total > 0:
         day = total - day_prev
         pct = day / day_prev * 100 if day_prev else 0
@@ -1645,6 +1700,10 @@ def print_dropdown(r: Run, totals: tuple[float, float, float, float]) -> None:
                 )
                 + f" | color={GREEN if pl >= 0 else RED}"
             )
+    if missing:
+        if total <= 0:
+            print("---")
+        print(tr("↳ Not in the total, no exchange rate yet: {syms}", syms=", ".join(missing)) + f" | {sub}")
 
 
 def chk(on: object) -> str:
@@ -1740,12 +1799,13 @@ def print_settings(r: Run) -> None:
 def render() -> None:
     r = Run()
     refresh_prices(r)
+    refresh_fx(r)
     refresh_hist(r)
     check_update(r)
     send_notifications(r)
     persist(r)
     totals = r.totals()
-    print_bar(r, totals[0])
+    print_bar(r, totals.total)
     print("---")
     print_dropdown(r, totals)
     print("---")

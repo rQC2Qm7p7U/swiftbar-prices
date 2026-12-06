@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- The portfolio total, its daily change and P/L now include positions priced in other currencies, converted to USD at
+  the latest Yahoo exchange rate (refreshed hourly, last known rate kept if a refresh fails). Before, such positions
+  were silently left out. While no rate is known the menu lists the positions that are not in the total.
+
 ## [1.4.3] - 2026-12-06
 
 ### Added

@@ -153,7 +153,9 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 - Quotes come from Yahoo Finance's **unofficial** chart endpoint, which is not covered by an SLA and
   may change or rate-limit requests. Prices can be delayed.
-- The portfolio total only includes positions quoted in USD.
+- The portfolio total is shown in USD. Positions quoted in another currency (e.g. EUR, GBP) are converted at the
+  latest Yahoo exchange rate (`EURUSD=X`, refreshed hourly); until a rate is known the position is left out and the
+  menu says so. The average buy price of a ticker is in the ticker's own currency.
 - Ex-dividend dates come from Yahoo; the "next" date is an estimate based on past frequency.
 
 ## Disclaimer
