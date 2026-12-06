@@ -1034,7 +1034,7 @@ def act(*args):
     return p + " terminal=false refresh=true"
 
 
-# ---------- menu rendering ----------
+# ---------- one run of the plugin ----------
 def dict_of(cache, key):
     v = cache.get(key)
     cache[key] = v if isinstance(v, dict) else {}
@@ -1056,93 +1056,137 @@ def fetch_all(fn, syms):
         return dict(zip(syms, pool.map(one, syms)))
 
 
-def render():
-    conf = load_conf()
-    cache = load_json(CACHE, {})
-    if not isinstance(cache, dict):
-        cache = {}
-    fails, hist, hfails = dict_of(cache, "_fail"), dict_of(cache, "_hist"), dict_of(cache, "_hfail")
-    now = time.time()
-    fresh = set()
-    conf_dirty = False
-    syms = [t["sym"] for t in conf["tickers"]]
-    changed = set()  # (store, sym) pairs this run modified: only these are merged into the file at the end
-    for name, store in (("_fail", fails), ("_hist", hist), ("_hfail", hfails)):
-        for k in [k for k in store if k not in syms]:
-            del store[k]
-            changed.add((name, k))
+class Run:
+    """State of one plugin run: settings, cached data and what this run changed (merged into the files on save)."""
 
-    # --- refresh prices (respecting per-ticker intervals and the back-off after failures), concurrently ---
+    def __init__(self):
+        self.conf = load_conf()
+        self.cache = load_json(CACHE, {})
+        if not isinstance(self.cache, dict):
+            self.cache = {}
+        self.fails = dict_of(self.cache, "_fail")
+        self.hist = dict_of(self.cache, "_hist")
+        self.hfails = dict_of(self.cache, "_hfail")
+        self.upd = dict_of(self.cache, "_update")
+        self.now = time.time()
+        self.fresh = set()  # tickers whose price was fetched in this run
+        self.changed = set()  # (store, sym) pairs this run modified: only these are merged into the file at the end
+        self.new_divs = []  # (ticker, [ex-date, amount]) for dividends that appeared since the last history fetch
+        self.alerts = {}  # daily-move notifications already sent today
+        self.fired, self.resolved = set(), {}  # price-level alert changes to merge into the config file
+        self.conf_dirty = False
+        self.upd_checked = False
+        syms = [t["sym"] for t in self.conf["tickers"]]
+        for name, store in (("_fail", self.fails), ("_hist", self.hist), ("_hfail", self.hfails)):
+            for k in [k for k in store if k not in syms]:
+                del store[k]
+                self.changed.add((name, k))
+
+    def entry_of(self, t):
+        e = self.cache.get(t["sym"])
+        return e if isinstance(e, dict) else None
+
+    def net_stale(self, t):
+        e, f = self.entry_of(t), self.fails.get(t["sym"])
+        return bool(e and f and f.get("net") and self.now - e["ts"] > max(600, 2 * effective_interval(t, e)))
+
+    @property
+    def new_tag(self):
+        return self.upd.get("tag")
+
+    @property
+    def has_update(self):
+        tag = self.new_tag
+        return bool(tag and (version_tuple(tag) or ()) > version_tuple(__version__))
+
+    def totals(self):
+        """(value, previous-close value, cost basis, value of the positions that have a cost) of USD positions."""
+        total = day_prev = basis = basis_value = 0.0
+        for t in self.conf["tickers"]:
+            e = self.entry_of(t)
+            if e and t["qty"] > 0 and e["cur"] == "USD":
+                total += t["qty"] * e["price"]
+                day_prev += t["qty"] * e["prev"]
+                if t["cost"] > 0:
+                    basis += t["qty"] * t["cost"]
+                    basis_value += t["qty"] * e["price"]
+        return total, day_prev, basis, basis_value
+
+
+# ---------- refreshing data ----------
+def refresh_prices(r):
+    """Fetch prices (respecting per-ticker intervals and the back-off after failures), concurrently."""
     due = []
-    for t in conf["tickers"]:
+    for t in r.conf["tickers"]:
         sym = t["sym"]
-        entry = cache.get(sym) if isinstance(cache.get(sym), dict) else None
-        if entry and now - entry.get("ts", 0) < effective_interval(t, entry) - 10:
+        entry = r.entry_of(t)
+        if entry and r.now - entry.get("ts", 0) < effective_interval(t, entry) - 10:
             continue
-        if sym in fails and now - fails[sym]["ts"] < FAIL_BACKOFF:
+        if sym in r.fails and r.now - r.fails[sym]["ts"] < FAIL_BACKOFF:
             continue
         due.append(sym)
     for sym, res in fetch_all(fetch, due).items():
         if isinstance(res, FetchError):
-            fails[sym] = {"ts": now, "err": str(res), "net": res.net}
+            r.fails[sym] = {"ts": r.now, "err": str(res), "net": res.net}
         else:
-            cache[sym] = res
-            fresh.add(sym)
-            fails.pop(sym, None)
-        changed.add(("_fail", sym))
+            r.cache[sym] = res
+            r.fresh.add(sym)
+            r.fails.pop(sym, None)
+        r.changed.add(("_fail", sym))
 
-    # --- refresh yearly data and dividends (every 6 hours) ---
-    new_divs = []
+
+def refresh_hist(r):
+    """Fetch yearly data and dividends (every 6 hours) and collect the dividends that are new."""
     due = []
-    for t in conf["tickers"]:
+    for t in r.conf["tickers"]:
         sym = t["sym"]
-        h = hist.get(sym)
-        if h and now - h["ts"] < HIST_EVERY:
+        h = r.hist.get(sym)
+        if h and r.now - h["ts"] < HIST_EVERY:
             continue
-        if sym in hfails and now - hfails[sym] < HIST_BACKOFF:
+        if sym in r.hfails and r.now - r.hfails[sym] < HIST_BACKOFF:
             continue
-        if sym not in cache or not isinstance(cache.get(sym), dict):
+        if not r.entry_of(t):
             continue
         due.append(sym)
-    by_sym = {t["sym"]: t for t in conf["tickers"]}
+    by_sym = {t["sym"]: t for t in r.conf["tickers"]}
     for sym, nh in fetch_all(fetch_hist, due).items():
-        h = hist.get(sym)
+        h = r.hist.get(sym)
         if isinstance(nh, FetchError):
-            hfails[sym] = now
+            r.hfails[sym] = r.now
         else:
             if h is not None and nh["divs"]:
                 old_last = max([d[0] for d in h.get("divs", [])] or [0])
-                new_divs += [(by_sym[sym], d) for d in nh["divs"] if d[0] > old_last]
-            hist[sym] = nh
-            hfails.pop(sym, None)
-        changed.update((("_hist", sym), ("_hfail", sym)))
+                r.new_divs += [(by_sym[sym], d) for d in nh["divs"] if d[0] > old_last]
+            r.hist[sym] = nh
+            r.hfails.pop(sym, None)
+        r.changed.update((("_hist", sym), ("_hfail", sym)))
 
-    # --- new plugin release (at most every 6 hours) ---
-    upd = dict_of(cache, "_update")
-    upd_checked = now - upd.get("ts", 0) >= UPDATE_EVERY
-    if upd_checked:
-        upd["ts"] = now
+
+def check_update(r):
+    """Look for a new plugin release (at most every 6 hours)."""
+    r.upd_checked = r.now - r.upd.get("ts", 0) >= UPDATE_EVERY
+    if r.upd_checked:
+        r.upd["ts"] = r.now
         try:
-            upd["tag"] = fetch_latest_tag()
+            r.upd["tag"] = fetch_latest_tag()
         except Exception:  # noqa: S110 - offline or rate-limited: try again next time
             pass
-    new_tag = upd.get("tag")
-    has_update = bool(new_tag and (version_tuple(new_tag) or ()) > version_tuple(__version__))
 
-    # --- notifications ---
-    alerts = cache.get("_alerts") if isinstance(cache.get("_alerts"), dict) else {}
+
+def send_notifications(r):
+    conf = r.conf
+    stored = r.cache.get("_alerts")
     today = datetime.now().strftime("%Y-%m-%d")
-    alerts = {k: v for k, v in alerts.items() if v == today}
-    fired, resolved = set(), {}  # alert changes to merge into the config file (see below)
+    r.alerts = {k: v for k, v in (stored if isinstance(stored, dict) else {}).items() if v == today}
     for t in conf["tickers"]:
-        e = cache.get(t["sym"])
-        if t["sym"] not in fresh or not isinstance(e, dict):
+        e = r.entry_of(t)
+        if t["sym"] not in r.fresh or not e:
             continue
         # big daily move (once per ticker and direction per day)
         if conf["alerts"] and abs(e["pct"]) >= conf["alert_pct"]:
             key = f"{t['sym']}|{'up' if e['pct'] > 0 else 'down'}"
-            if key not in alerts:
-                alerts[key] = today
+            if key not in r.alerts:
+                r.alerts[key] = today
                 notify(
                     f"{t['icon']} {t['sym']} {'▲' if e['pct'] > 0 else '▼'} {abs(e['pct']):.2f}%",
                     tr(
@@ -1156,8 +1200,8 @@ def render():
         for al in t["alerts"]:
             if not al.get("dir"):  # direction not known yet: derive it from the current price
                 al["dir"] = "above" if al["price"] >= e["price"] else "below"
-                resolved[(t["sym"], al["price"])] = al["dir"]
-                conf_dirty = True
+                r.resolved[(t["sym"], al["price"])] = al["dir"]
+                r.conf_dirty = True
             hit = e["price"] >= al["price"] if al["dir"] == "above" else e["price"] <= al["price"]
             if hit:
                 notify(
@@ -1169,80 +1213,68 @@ def render():
                     ),
                     tr("Now {price}", price=fmt_price(e["price"], e["cur"])),
                 )
-                fired.add((t["sym"], al["price"]))
-                conf_dirty = True
+                r.fired.add((t["sym"], al["price"]))
+                r.conf_dirty = True
             else:
                 left.append(al)
         t["alerts"] = left
     if conf["div_alerts"]:
-        for t, d in new_divs:
+        for t, d in r.new_divs:
             extra = tr(" · ≈ {v} on your position", v=fmt_price(d[1] * t["qty"])) if t["qty"] > 0 else ""
             notify(
                 tr("{icon} {sym}: new dividend", icon=t["icon"], sym=t["sym"]),
                 tr("{amt} per share{extra}", amt=fmt_price(d[1]), extra=extra),
             )
-    cache["_alerts"] = alerts
-    with locked():  # merge into whatever a menu click wrote meanwhile instead of overwriting it
-        if conf_dirty:
+
+
+def persist(r):
+    """Save config and cache, merging into whatever a menu click wrote meanwhile instead of overwriting it."""
+    with locked():
+        if r.conf_dirty:
             disk = load_conf()
             for t in disk["tickers"]:
                 t["alerts"] = [
-                    dict(a, dir=a["dir"] or resolved.get((t["sym"], a["price"])))
+                    dict(a, dir=a["dir"] or r.resolved.get((t["sym"], a["price"])))
                     for a in t["alerts"]
-                    if (t["sym"], a["price"]) not in fired
+                    if (t["sym"], a["price"]) not in r.fired
                 ]
             save_json(CONF, disk)
         merged = load_json(CACHE, {})
         if not isinstance(merged, dict):
             merged = {}
-        for sym in fresh:
-            merged[sym] = cache[sym]
-        for name, store in (("_fail", fails), ("_hist", hist), ("_hfail", hfails)):
+        for sym in r.fresh:
+            merged[sym] = r.cache[sym]
+        for name, store in (("_fail", r.fails), ("_hist", r.hist), ("_hfail", r.hfails)):
             target = dict_of(merged, name)
-            for kind, sym in changed:
+            for kind, sym in r.changed:
                 if kind == name:
                     if sym in store:
                         target[sym] = store[sym]
                     else:
                         target.pop(sym, None)
-        merged["_alerts"] = alerts
-        if upd_checked:
-            merged["_update"] = upd
+        merged["_alerts"] = r.alerts
+        if r.upd_checked:
+            merged["_update"] = r.upd
         save_json(CACHE, merged)
 
-    # --- helpers ---
-    def entry_of(t):
-        e = cache.get(t["sym"])
-        return e if isinstance(e, dict) else None
 
-    def net_stale(t):
-        e, f = entry_of(t), fails.get(t["sym"])
-        return bool(e and f and f.get("net") and now - e["ts"] > max(600, 2 * effective_interval(t, e)))
-
-    total = day_prev = basis = basis_value = 0.0
-    for t in conf["tickers"]:
-        e = entry_of(t)
-        if e and t["qty"] > 0 and e["cur"] == "USD":
-            total += t["qty"] * e["price"]
-            day_prev += t["qty"] * e["prev"]
-            if t["cost"] > 0:
-                basis += t["qty"] * t["cost"]
-                basis_value += t["qty"] * e["price"]
-
-    # --- menu bar line ---
+# ---------- menu rendering ----------
+def print_bar(r, total):
+    """The menu bar line."""
+    conf = r.conf
     bar_t = [t for t in conf["tickers"] if t["bar"]]
     parts = []
-    if bar_t and all(net_stale(t) for t in bar_t):
+    if bar_t and all(r.net_stale(t) for t in bar_t):
         parts.append(tr("⚠︎ no network"))
     else:
         for t in bar_t:
-            e = entry_of(t)
+            e = r.entry_of(t)
             if not e:
                 parts.append(f"{t['icon']} —")
-            elif net_stale(t):
+            elif r.net_stale(t):
                 parts.append(f"{t['icon']} ⚠︎")
             else:
-                stale = "~" if t["sym"] in fails else ""
+                stale = "~" if t["sym"] in r.fails else ""
                 # No dot while the exchange is closed: the move is stale, so show the bare icon.
                 dot = "" if e["state"] == "closed" else ("🟢" if e["pct"] >= 0 else "🔴")
                 style = conf["bar_style"]
@@ -1254,103 +1286,111 @@ def render():
                     head = f"{dot} {t['icon']}"
                 parts.append(f"{head} {stale}{fmt_bar(e['price'], t.get('fmt'))}")
         if conf["show_total"] and total > 0:
-            mark = "~" if any(net_stale(t) for t in conf["tickers"] if t["qty"] > 0) else ""
+            mark = "~" if any(r.net_stale(t) for t in conf["tickers"] if t["qty"] > 0) else ""
             parts.append(f"Σ {mark}{fmt_compact(total)}")
     print("   ".join(parts) if parts else tr("Prices"))
-    print("---")
 
-    # --- dropdown ---
+
+def print_ticker(r, t, e):
+    """The dropdown block of one ticker that has price data."""
+    sym, hist, now = t["sym"], r.hist, r.now
     sub = "size=12 color=" + GRAY
-    for t in conf["tickers"]:
-        sym, e = t["sym"], entry_of(t)
-        link = f"href=https://finance.yahoo.com/quote/{urllib.parse.quote(sym)}"
-        if not e:
-            print(f"{tr('{icon} {sym}: no data', icon=t['icon'], sym=sym)} | color={GRAY}")
-            if sym in fails:
-                print(f"↳ {fails[sym]['err']} | {sub}")
-            continue
-        price, cur = e["price"], e["cur"]
-        color = GREEN if e["pct"] >= 0 else RED
-        arrow = "▲" if e["pct"] >= 0 else "▼"
-        print(f"{t['icon']} {sym}   {fmt_price(price, cur)}   {arrow} {abs(e['pct']):.2f}% | color={color} {link}")
+    link = f"href=https://finance.yahoo.com/quote/{urllib.parse.quote(sym)}"
+    price, cur = e["price"], e["cur"]
+    color = GREEN if e["pct"] >= 0 else RED
+    arrow = "▲" if e["pct"] >= 0 else "▼"
+    print(f"{t['icon']} {sym}   {fmt_price(price, cur)}   {arrow} {abs(e['pct']):.2f}% | color={color} {link}")
 
-        h = hist.get(sym)
+    h = hist.get(sym)
+    if t["qty"] > 0:
+        day = t["qty"] * (price - e["prev"])
+        print(
+            tr(
+                "↳ Position: {qty} × {price} = {value}  ({day} today)",
+                qty=fmt_qty(t["qty"]),
+                price=fmt_price(price, cur),
+                value=fmt_price(t["qty"] * price, cur),
+                day=fmt_signed(day, cur),
+            )
+            + f" | {sub}"
+        )
+    if t["cost"] > 0:
+        pl_pct = (price / t["cost"] - 1) * 100
+        pl = fmt_pct(pl_pct)
         if t["qty"] > 0:
-            day = t["qty"] * (price - e["prev"])
+            pl = f"{fmt_signed(t['qty'] * (price - t['cost']), cur)} ({fmt_pct(pl_pct)})"
+        print(
+            tr("↳ P/L: {pl} vs. average {cost}", pl=pl, cost=fmt_price(t["cost"], cur))
+            + f" | size=12 color={GREEN if pl_pct >= 0 else RED}"
+        )
+    if h:
+        per = [
+            f"{tr(name)} {fmt_pct((price / h[k] - 1) * 100)}"
+            for k, name in (("w", "week"), ("m", "month"), ("y", "year"))
+            if h.get(k)
+        ]
+        if per:
+            print(f"↳ {'  ·  '.join(per)} | {sub}")
+        if h.get("hi"):
+            hi = max(h["hi"], price)
             print(
                 tr(
-                    "↳ Position: {qty} × {price} = {value}  ({day} today)",
-                    qty=fmt_qty(t["qty"]),
-                    price=fmt_price(price, cur),
-                    value=fmt_price(t["qty"] * price, cur),
-                    day=fmt_signed(day, cur),
+                    "↳ From 52-week high: {pct} (high {hi})",
+                    pct=fmt_pct((price / hi - 1) * 100),
+                    hi=fmt_price(hi, cur),
                 )
                 + f" | {sub}"
             )
-        if t["cost"] > 0:
-            pl_pct = (price / t["cost"] - 1) * 100
-            pl = fmt_pct(pl_pct)
-            if t["qty"] > 0:
-                pl = f"{fmt_signed(t['qty'] * (price - t['cost']), cur)} ({fmt_pct(pl_pct)})"
-            print(
-                tr("↳ P/L: {pl} vs. average {cost}", pl=pl, cost=fmt_price(t["cost"], cur))
-                + f" | size=12 color={GREEN if pl_pct >= 0 else RED}"
-            )
-        if h:
-            per = [
-                f"{tr(name)} {fmt_pct((price / h[k] - 1) * 100)}"
-                for k, name in (("w", "week"), ("m", "month"), ("y", "year"))
-                if h.get(k)
-            ]
-            if per:
-                print(f"↳ {'  ·  '.join(per)} | {sub}")
-            if h.get("hi"):
-                hi = max(h["hi"], price)
-                print(
-                    tr(
-                        "↳ From 52-week high: {pct} (high {hi})",
-                        pct=fmt_pct((price / hi - 1) * 100),
-                        hi=fmt_price(hi, cur),
-                    )
-                    + f" | {sub}"
+        divs = h.get("divs") or []
+        if divs:
+            last_ts, last_amt = divs[-1]
+            line = tr("↳ Dividend: {amt} (ex-date {date})", amt=fmt_price(last_amt, cur), date=fmt_date(last_ts))
+            year = [d for d in divs if d[0] >= now - 365 * 86400]
+            if len(year) >= 2:  # estimate the next ex-date from the past payment frequency
+                step = 365 / len(year) * 86400
+                nxt = last_ts + step
+                while nxt < now - 5 * 86400:
+                    nxt += step
+                line += tr("  ·  next ≈ {date}", date=fmt_date(nxt))
+            print(f"{line} | {sub}")
+            if year:
+                s12 = sum(d[1] for d in year)
+                line = tr(
+                    "↳ Last 12 months: {total} per share, yield {y}",
+                    total=fmt_price(s12, cur),
+                    y=f"{s12 / price * 100:.1f}%",
                 )
-            divs = h.get("divs") or []
-            if divs:
-                last_ts, last_amt = divs[-1]
-                line = tr("↳ Dividend: {amt} (ex-date {date})", amt=fmt_price(last_amt, cur), date=fmt_date(last_ts))
-                year = [d for d in divs if d[0] >= now - 365 * 86400]
-                if len(year) >= 2:  # estimate the next ex-date from the past payment frequency
-                    step = 365 / len(year) * 86400
-                    nxt = last_ts + step
-                    while nxt < now - 5 * 86400:
-                        nxt += step
-                    line += tr("  ·  next ≈ {date}", date=fmt_date(nxt))
+                if t["qty"] > 0:
+                    line += tr("  ·  ≈ {inc}/year on your position", inc=fmt_price(s12 * t["qty"], cur))
                 print(f"{line} | {sub}")
-                if year:
-                    s12 = sum(d[1] for d in year)
-                    line = tr(
-                        "↳ Last 12 months: {total} per share, yield {y}",
-                        total=fmt_price(s12, cur),
-                        y=f"{s12 / price * 100:.1f}%",
-                    )
-                    if t["qty"] > 0:
-                        line += tr("  ·  ≈ {inc}/year on your position", inc=fmt_price(s12 * t["qty"], cur))
-                    print(f"{line} | {sub}")
-        label = tr(STATE_LABEL.get(e["state"], ""))
-        if e["state"] in ("pre", "post") and e.get("ext"):
-            ch = f"{(e['ext'] - price) / price * 100:+.2f}%"
-            print(
-                tr("↳ {label}: {price} ({ch} vs. close)", label=label, price=fmt_price(e["ext"], cur), ch=ch)
-                + f" | {sub}"
-            )
-        elif label:
-            print(f"↳ {label} | {sub}")
-        upd = datetime.fromtimestamp(e["ts"]).strftime("%H:%M")
-        note = tr("updated {time}, every {every}", time=upd, every=interval_name(effective_interval(t, e)))
-        if sym in fails:
-            note += tr(" · error: {err}", err=fails[sym]["err"])
-        print(f"↳ {note} | {sub}")
+    label = tr(STATE_LABEL.get(e["state"], ""))
+    if e["state"] in ("pre", "post") and e.get("ext"):
+        ch = f"{(e['ext'] - price) / price * 100:+.2f}%"
+        print(
+            tr("↳ {label}: {price} ({ch} vs. close)", label=label, price=fmt_price(e["ext"], cur), ch=ch) + f" | {sub}"
+        )
+    elif label:
+        print(f"↳ {label} | {sub}")
+    updated = datetime.fromtimestamp(e["ts"]).strftime("%H:%M")
+    note = tr("updated {time}, every {every}", time=updated, every=interval_name(effective_interval(t, e)))
+    if sym in r.fails:
+        note += tr(" · error: {err}", err=r.fails[sym]["err"])
+    print(f"↳ {note} | {sub}")
 
+
+def print_dropdown(r, totals):
+    """The dropdown: one block per ticker, then the portfolio totals."""
+    sub = "size=12 color=" + GRAY
+    for t in r.conf["tickers"]:
+        e = r.entry_of(t)
+        if e:
+            print_ticker(r, t, e)
+        else:
+            print(f"{tr('{icon} {sym}: no data', icon=t['icon'], sym=t['sym'])} | color={GRAY}")
+            if t["sym"] in r.fails:
+                print(f"↳ {r.fails[t['sym']]['err']} | {sub}")
+
+    total, day_prev, basis, basis_value = totals
     if total > 0:
         day = total - day_prev
         pct = day / day_prev * 100 if day_prev else 0
@@ -1375,16 +1415,62 @@ def render():
                 + f" | color={GREEN if pl >= 0 else RED}"
             )
 
-    # --- settings ---
-    print("---")
-    if has_update:
-        print(f"{tr('⬆ Update to {v} …', v=new_tag)} | {act('update')} color={GREEN}")
+
+def chk(on):
+    return " checked=true" if on else ""
+
+
+def print_ticker_settings(r, t):
+    """The settings submenu of one ticker."""
+    sym, e = t["sym"], r.entry_of(t)
+    qty = fmt_qty(t["qty"]) if t["qty"] else tr("not set")
+    cost_label = (
+        tr("Average buy price: {v} …", v=fmt_price(t["cost"])) if t["cost"] else tr("Average buy price: not set …")
+    )
+    print(f"--{t['icon']} {sym}")
+    print(f"----{tr('Quantity: {v} …', v=qty)} | {act('set_qty', sym)}")
+    print(f"----{cost_label} | {act('set_cost', sym)}")
+    print(f"----{tr('Icon: {icon} …', icon=t['icon'])} | {act('set_icon', sym)}")
+    print(f"----{tr('Show in the bar')} | {act('toggle_bar', sym)}" + chk(t["bar"]))
+    mode = t.get("fmt") if t.get("fmt") in BAR_MODES else None
+    # flat items (no nested submenu) so every click stays available after the menu refreshes
+    base = (mode or auto_mode(e["price"])) if e else "int"
+    i = BAR_MODES.index(base)
+
+    def pv(d):
+        return fmt_bar(e["price"], BAR_MODES[max(0, min(len(BAR_MODES) - 1, i + d))]) if e else "—"
+
+    print(f"----{tr('◀ Fewer digits: {v}', v=pv(-1))} | {act('bar_fmt', sym, -1)}")
+    print(f"----{tr('▶ More digits: {v}', v=pv(1))} | {act('bar_fmt', sym, 1)}")
+    print(
+        f"----{tr('Bar price: auto ({v})', v=fmt_bar(e['price']) if e else '—')} | {act('bar_fmt', sym, 'auto')}"
+        + chk(mode is None)
+    )
+    print("----" + tr("Price alerts"))
+    for n, al in enumerate(t["alerts"]):
+        print(f"------{tr('Remove level {price}', price=fmt_price(al['price']))} | {act('del_alert', sym, n)}")
+    print(f"------{tr('Add level …')} | {act('add_alert', sym)}")
+    print("----" + tr("Refresh interval"))
+    print(
+        f"------{tr('Auto (crypto — 1 min, stocks/ETFs — 1 hour)')} | {act('set_interval', sym, 'auto')}"
+        + chk(not t.get("interval"))
+    )
+    for secs in INTERVALS:
+        print(
+            f"------{tr('Every {name}', name=interval_name(secs))} | {act('set_interval', sym, secs)}"
+            + chk(t.get("interval") == secs)
+        )
+    print(f"----{tr('Change ticker …')} | {act('change', sym)}")
+    print(f"----{tr('Remove from list')} | {act('remove', sym)}")
+
+
+def print_settings(r):
+    """The update button and the ⚙︎ Settings submenu."""
+    conf = r.conf
+    if r.has_update:
+        print(f"{tr('⬆ Update to {v} …', v=r.new_tag)} | {act('update')} color={GREEN}")
     # the parent item gets an explicit no-op action so SwiftBar always renders it as enabled
     print(f"{tr('⚙︎ Settings')} | bash=/usr/bin/true terminal=false")
-
-    def chk(on):
-        return " checked=true" if on else ""
-
     print("--" + tr("Up/down indicator in the bar"))
     for key, name in (
         ("dot", "🟢 Ⓠ 49.0 — dot before the icon"),
@@ -1413,50 +1499,26 @@ def render():
         print(f"----{name} | {act('set_lang', key)}" + chk(conf.get("lang", "auto") == key))
     print("-----")
     for t in conf["tickers"]:
-        sym, e = t["sym"], entry_of(t)
-        qty = fmt_qty(t["qty"]) if t["qty"] else tr("not set")
-        cost_label = (
-            tr("Average buy price: {v} …", v=fmt_price(t["cost"])) if t["cost"] else tr("Average buy price: not set …")
-        )
-        print(f"--{t['icon']} {sym}")
-        print(f"----{tr('Quantity: {v} …', v=qty)} | {act('set_qty', sym)}")
-        print(f"----{cost_label} | {act('set_cost', sym)}")
-        print(f"----{tr('Icon: {icon} …', icon=t['icon'])} | {act('set_icon', sym)}")
-        print(f"----{tr('Show in the bar')} | {act('toggle_bar', sym)}" + chk(t["bar"]))
-        mode = t.get("fmt") if t.get("fmt") in BAR_MODES else None
-        # flat items (no nested submenu) so every click stays available after the menu refreshes
-        base = (mode or auto_mode(e["price"])) if e else "int"
-        i = BAR_MODES.index(base)
-
-        def pv(d, e=e, i=i):
-            return fmt_bar(e["price"], BAR_MODES[max(0, min(len(BAR_MODES) - 1, i + d))]) if e else "—"
-
-        print(f"----{tr('◀ Fewer digits: {v}', v=pv(-1))} | {act('bar_fmt', sym, -1)}")
-        print(f"----{tr('▶ More digits: {v}', v=pv(1))} | {act('bar_fmt', sym, 1)}")
-        print(
-            f"----{tr('Bar price: auto ({v})', v=fmt_bar(e['price']) if e else '—')} | {act('bar_fmt', sym, 'auto')}"
-            + chk(mode is None)
-        )
-        print("----" + tr("Price alerts"))
-        for i, al in enumerate(t["alerts"]):
-            print(f"------{tr('Remove level {price}', price=fmt_price(al['price']))} | {act('del_alert', sym, i)}")
-        print(f"------{tr('Add level …')} | {act('add_alert', sym)}")
-        print("----" + tr("Refresh interval"))
-        print(
-            f"------{tr('Auto (crypto — 1 min, stocks/ETFs — 1 hour)')} | {act('set_interval', sym, 'auto')}"
-            + chk(not t.get("interval"))
-        )
-        for secs in INTERVALS:
-            print(
-                f"------{tr('Every {name}', name=interval_name(secs))} | {act('set_interval', sym, secs)}"
-                + chk(t.get("interval") == secs)
-            )
-        print(f"----{tr('Change ticker …')} | {act('change', sym)}")
-        print(f"----{tr('Remove from list')} | {act('remove', sym)}")
+        print_ticker_settings(r, t)
     print("-----")
     print(f"--{tr('Add ticker …')} | {act('add')}")
     print(f"--{tr('Refresh now')} | {act('refresh_now')}")
     print(f"--{tr('Version {v}', v=__version__)} | href=https://github.com/{REPO}/releases")
+
+
+def render():
+    r = Run()
+    refresh_prices(r)
+    refresh_hist(r)
+    check_update(r)
+    send_notifications(r)
+    persist(r)
+    totals = r.totals()
+    print_bar(r, totals[0])
+    print("---")
+    print_dropdown(r, totals)
+    print("---")
+    print_settings(r)
 
 
 if __name__ == "__main__":
