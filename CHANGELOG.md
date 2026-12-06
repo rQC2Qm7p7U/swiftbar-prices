@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-06
+
 ### Security
 - Hardening, no known exploit: values placed in a menu click action (`paramN="..."`) are refused if they contain a
   quote, pipe, backslash or non-printable character, instead of relying on every caller having validated them.
