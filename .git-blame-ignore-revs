@@ -1,0 +1,4 @@
+# Formatting-only commits, hidden from `git blame`:
+# git config blame.ignoreRevsFile .git-blame-ignore-revs
+# Format code with ruff format
+9d89ee3c38a87f0a074346d95ae4bee350d71e23
