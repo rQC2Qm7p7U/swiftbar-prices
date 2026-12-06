@@ -27,8 +27,8 @@ def live_chart(price, prev, instrument="ETF", currency="USD", state="closed"):
     now = time.time()
     far = {"start": now - 9e5, "end": now - 8e5}
     periods = {"pre": dict(far), "regular": dict(far), "post": dict(far)}
-    if state in ("pre", "post"):
-        periods[state] = {"start": now - 100, "end": now + 100}
+    if state in ("pre", "open", "post"):
+        periods["regular" if state == "open" else state] = {"start": now - 100, "end": now + 100}
     return {
         "meta": {"regularMarketPrice": price, "chartPreviousClose": prev, "instrumentType": instrument,
                  "currency": currency, "currentTradingPeriod": periods},
@@ -186,7 +186,7 @@ class RenderTests(unittest.TestCase):
     def test_bar_line_and_menu(self):
         self.write_conf()
         lines = self.render()
-        self.assertEqual(lines[0], "🔴 Ⓠ 49.0   🔴 ₿ 42.9   Σ $15.6k")
+        self.assertEqual(lines[0], "Ⓠ 49.0   🔴 ₿ 42.9   Σ $15.6k")
         text = "\n".join(lines)
         self.assertIn("P/L", text)
         self.assertIn("Dividend", text)
@@ -194,10 +194,23 @@ class RenderTests(unittest.TestCase):
 
     def test_indicator_styles(self):
         self.write_conf(bar_style="replace", show_total=False)
-        self.assertEqual(self.render()[0], "🔴 49.0   🔴 42.9")
+        self.assertEqual(self.render()[0], "Ⓠ 49.0   🔴 42.9")
         self.write_conf(bar_style="off", show_total=False)
         Path(self.pm.CACHE).unlink()
         self.assertEqual(self.render()[0], "Ⓠ 49.0   ₿ 42.9")
+
+    def test_no_dot_when_market_closed_but_dot_in_extended_hours(self):
+        self.write_conf(show_total=False)
+        self.assertEqual(self.render()[0], "Ⓠ 49.0   🔴 ₿ 42.9")  # closed stock: bare icon
+        self.write_conf(show_total=False, bar_style="replace")
+        Path(self.pm.CACHE).unlink()
+        self.assertEqual(self.render()[0], "Ⓠ 49.0   🔴 42.9")
+        for state in ("pre", "post", "open"):
+            with mock.patch.object(self.pm, "get_chart", side_effect=lambda s, p, st=state: (
+                    hist_chart() if "range=1y" in p else live_chart(49.0, 50.1, state=st))):
+                self.write_conf(show_total=False)
+                Path(self.pm.CACHE).unlink(missing_ok=True)
+                self.assertTrue(self.render()[0].startswith("🔴 Ⓠ 49.0"), state)
 
     def test_price_level_alert_fires_once_and_is_removed(self):
         self.write_conf()
@@ -245,12 +258,41 @@ class RenderTests(unittest.TestCase):
         self.assertIn("Прибыль", text)
         self.assertIn("Дивиденд", text)
 
+    def test_serbian_latin_ui(self):
+        self.write_conf(lang="sr")
+        text = "\n".join(self.render())
+        self.assertIn("⚙︎ Podešavanja", text)
+        self.assertIn("Dobit/gubitak", text)
+        self.assertIn("Dividenda", text)
+        self.assertIn("Srpski (latinica)", text)
+
+    def test_romanian_ui(self):
+        self.write_conf(lang="ro")
+        text = "\n".join(self.render())
+        self.assertIn("⚙︎ Setări", text)
+        self.assertIn("Profit/pierdere", text)
+        self.assertIn("Dividend", text)
+        self.assertIn("Română", text)
+
+    def test_language_menu_title_is_always_english(self):
+        for lang in ("en", "ru", "sr", "ro"):
+            self.write_conf(lang=lang)
+            self.assertIn("--🌐 Language", self.render(), lang)
+
+    def test_translations_cover_the_same_keys(self):
+        for table in (self.pm.SR, self.pm.RO):
+            self.assertEqual(set(table), set(self.pm.RU))
+
     def test_language_setting_persists(self):
         self.write_conf()
         self.pm.handle(["set_lang", "ru"])
         self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "ru")
+        self.pm.handle(["set_lang", "sr"])
+        self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "sr")
+        self.pm.handle(["set_lang", "ro"])
+        self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "ro")
         self.pm.handle(["set_lang", "bogus"])  # invalid values are ignored
-        self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "ru")
+        self.assertEqual(json.loads(Path(self.pm.CONF).read_text())["lang"], "ro")
 
     def test_private_file_permissions(self):
         self.write_conf()

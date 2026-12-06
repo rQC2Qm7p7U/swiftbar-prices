@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # <xbar.title>Prices: QQQI, BTC and more</xbar.title>
-# <xbar.version>v1.0.0</xbar.version>
+# <xbar.version>v1.1.1</xbar.version>
 # <xbar.desc>Stock, ETF and crypto prices in the menu bar: portfolio, P/L, dividends, alerts and settings</xbar.desc>
 # <xbar.dependencies>python3, curl</xbar.dependencies>
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
@@ -20,7 +20,7 @@ import time
 import urllib.parse
 from datetime import datetime
 
-__version__ = "1.0.0"
+__version__ = "1.1.1"
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(HOME, ".config", "swiftbar_prices.json")
@@ -40,7 +40,7 @@ DEFAULT_CONF = {
         {"sym": "QQQI", "icon": "Ⓠ", "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []},
         {"sym": "BTC-USD", "icon": "₿", "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []},
     ],
-    "lang": "auto",       # "auto" (system language), "en" or "ru"
+    "lang": "auto",       # "auto" (system language), "en", "ru", "sr" or "ro"
     "bar_style": "dot",   # up/down indicator: "dot" (🟢 Ⓠ), "replace" (🟢 instead of the icon), "off"
     "show_total": True,   # total portfolio value in the bar
     "alerts": True,       # notifications for big daily moves
@@ -54,7 +54,8 @@ SOUNDS = ["Glass", "Ping", "Hero", "Funk", "Submarine", "Sosumi", "Basso", "Blow
 CUR = {"USD": "$", "EUR": "€", "GBP": "£"}
 
 # ---------- localization ----------
-# English strings are the keys; Russian translations are looked up when the language is "ru".
+# English strings are the keys; Russian ("ru"), Serbian Latin ("sr") and Romanian ("ro")
+# translations are looked up by language.
 RU = {
     "Prices": "Курсы", "Cancel": "Отмена", "OK": "OK", "Remove": "Удалить",
     "no network": "нет сети", "timeout": "таймаут",
@@ -93,9 +94,10 @@ RU = {
     "Notification threshold: {pct}% …": "Порог уведомлений: {pct}% …",
     "Notifications for new dividends": "Уведомления о новых дивидендах",
     "Notification sound": "Звук уведомлений", "No sound": "Без звука",
-    "Language": "Язык", "Auto (system)": "Авто (как в системе)",
+    "Auto (system)": "Авто (как в системе)",
     "Quantity: {v} …": "Количество: {v} …", "not set": "не задано",
-    "Average buy price: {v} …": "Средняя цена покупки: {v} …", "not set (price)": "не задана",
+    "Average buy price: {v} …": "Средняя цена покупки: {v} …",
+    "Average buy price: not set …": "Средняя цена покупки: не задана …",
     "Icon: {icon} …": "Значок: {icon} …", "Show in the bar": "Показывать в баре",
     "Price alerts": "Уведомления по цене", "Remove level {price}": "Удалить уровень {price}",
     "Add level …": "Добавить уровень …", "Refresh interval": "Обновлять",
@@ -130,12 +132,175 @@ RU = {
     "Could not fetch data for “{sym}”. Check the ticker on finance.yahoo.com":
         "Не удалось получить данные для «{sym}». Проверьте тикер на finance.yahoo.com",
 }
+SR = {
+    "Prices": "Cene", "Cancel": "Otkaži", "OK": "U redu", "Remove": "Ukloni",
+    "no network": "nema mreže", "timeout": "istek vremena",
+    "Yahoo rejected the request (rate limit?), retrying in 5 min":
+        "Yahoo je odbio zahtev (moguće ograničenje), ponovni pokušaj za 5 min",
+    "curl error {code}": "curl greška {code}", "data error ({kind})": "greška u podacima ({kind})",
+    "1 min": "1 min", "5 min": "5 min", "15 min": "15 min", "1 hour": "1 sat", "4 hours": "4 sata",
+    "Market open": "Tržište je otvoreno", "Pre-market": "Trgovanje pre otvaranja",
+    "Post-market": "Trgovanje posle zatvaranja",
+    "Market closed": "Tržište je zatvoreno", "Trades 24/7": "Trguje se 24/7",
+    "Jan": "jan", "Feb": "feb", "Mar": "mar", "Apr": "apr", "May": "maj", "Jun": "jun",
+    "Jul": "jul", "Aug": "avg", "Sep": "sep", "Oct": "okt", "Nov": "nov", "Dec": "dec",
+    "week": "sedmica", "month": "mesec", "year": "godina",
+    # menu
+    "⚠︎ no network": "⚠︎ nema mreže",
+    "{icon} {sym}: no data": "{icon} {sym}: nema podataka",
+    "↳ Position: {qty} × {price} = {value}  ({day} today)": "↳ Pozicija: {qty} × {price} = {value}  ({day} danas)",
+    "↳ P/L: {pl} vs. average {cost}": "↳ Dobit/gubitak: {pl} u odnosu na prosečnu cenu {cost}",
+    "↳ From 52-week high: {pct} (high {hi})": "↳ Od godišnjeg maksimuma: {pct} (maks. {hi})",
+    "↳ Dividend: {amt} (ex-date {date})": "↳ Dividenda: {amt} (ex-datum {date})",
+    "  ·  next ≈ {date}": "  ·  sledeća ≈ {date}",
+    "↳ Last 12 months: {total} per share, yield {y}": "↳ Poslednjih 12 meseci: {total} po akciji, prinos {y}",
+    "  ·  ≈ {inc}/year on your position": "  ·  ≈ {inc}/godišnje na vašu poziciju",
+    "↳ {label}: {price} ({ch} vs. close)": "↳ {label}: {price} ({ch} u odnosu na zatvaranje)",
+    "updated {time}, every {every}": "ažurirano {time}, interval {every}",
+    " · error: {err}": " · greška: {err}",
+    "Σ Total: {total}   {day} ({pct}) today": "Σ Ukupno: {total}   {day} ({pct}) danas",
+    "Σ P/L: {pl} ({pct}) on positions with a buy price":
+        "Σ Dobit/gubitak: {pl} ({pct}) po pozicijama sa unetom kupovnom cenom",
+    # settings menu
+    "⚙︎ Settings": "⚙︎ Podešavanja",
+    "Up/down indicator in the bar": "Indikator rasta/pada u traci menija",
+    "🟢 Ⓠ 49.0 — dot before the icon": "🟢 Ⓠ 49.0 — tačka ispred ikone",
+    "🟢 49.0 — dot instead of the icon": "🟢 49.0 — tačka umesto ikone",
+    "Ⓠ 49.0 — no indicator": "Ⓠ 49.0 — bez indikatora",
+    "Show total value in the bar": "Prikaži ukupnu vrednost u traci menija",
+    "Notifications for big daily moves": "Obaveštenja o velikim dnevnim promenama",
+    "Notification threshold: {pct}% …": "Prag obaveštenja: {pct}% …",
+    "Notifications for new dividends": "Obaveštenja o novim dividendama",
+    "Notification sound": "Zvuk obaveštenja", "No sound": "Bez zvuka",
+    "Auto (system)": "Automatski (prema sistemu)",
+    "Quantity: {v} …": "Količina: {v} …", "not set": "nije postavljeno",
+    "Average buy price: {v} …": "Prosečna kupovna cena: {v} …",
+    "Average buy price: not set …": "Prosečna kupovna cena: nije postavljena …",
+    "Icon: {icon} …": "Ikona: {icon} …", "Show in the bar": "Prikaži u traci menija",
+    "Price alerts": "Obaveštenja o ceni", "Remove level {price}": "Ukloni nivo {price}",
+    "Add level …": "Dodaj nivo …", "Refresh interval": "Osvežavanje",
+    "Auto (crypto — 1 min, stocks/ETFs — 1 hour)": "Automatski (kripto — 1 min, akcije/ETF — 1 sat)",
+    "Every {name}": "Interval: {name}", "Remove from list": "Ukloni sa liste",
+    "Add ticker …": "Dodaj simbol …", "Refresh now": "Osveži odmah",
+    # notifications
+    "Price {price} (threshold {th}%)": "Cena {price} (prag {th}%)",
+    "{icon} {sym} reached {price}": "{icon} {sym}: dostignuto {price}", "Now {price}": "Sada {price}",
+    "{icon} {sym}: new dividend": "{icon} {sym}: nova dividenda",
+    "{amt} per share{extra}": "{amt} po akciji{extra}",
+    " · ≈ {v} on your position": " · ≈ {v} na vašu poziciju",
+    # dialogs
+    "Daily-move notification threshold, %": "Prag dnevne promene za obaveštenja, %",
+    "A number is required, e.g. 5": "Potreban je broj, na primer 5",
+    "How many {sym} do you hold? (empty or 0 = exclude from total)":
+        "Koliko {sym} imate? (prazno ili 0 — ne uračunava se u ukupno)",
+    "A number is required, e.g. 0.25": "Potreban je broj, na primer 0.25",
+    "Average buy price of {sym}, $ (empty = no P/L)":
+        "Prosečna kupovna cena {sym}, $ (prazno — bez dobiti/gubitka)",
+    "A number is required, e.g. 48.5": "Potreban je broj, na primer 48.5",
+    "Icon for {sym} (a symbol or short text)": "Ikona za {sym} (simbol ili kratak tekst)",
+    "Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be notified "
+    "when the price reaches it (from above or below).":
+        "Obaveštenje kada {sym} dostigne cenu.\n{now}Unesite cenu u punom iznosu, na primer 40000 — obaveštenje stiže "
+        "kada cena dostigne taj nivo (odozgo ili odozdo).",
+    "Now: {price}\n": "Sada: {price}\n",
+    "A full number is required, e.g. 40000": "Potreban je broj u punom iznosu, na primer 40000",
+    "Remove {sym} from the list?": "Ukloniti {sym} sa liste?",
+    "Yahoo Finance ticker (e.g. ETH-USD, SPY, AAPL, ^GSPC)":
+        "Yahoo Finance simbol (na primer ETH-USD, SPY, AAPL, ^GSPC)",
+    "Invalid ticker. Letters, digits and . - = ^ are allowed":
+        "Neispravan simbol. Dozvoljena su slova, cifre i . - = ^",
+    "{sym} is already in the list": "{sym} je već na listi",
+    "Could not fetch data for “{sym}”. Check the ticker on finance.yahoo.com":
+        "Nije moguće preuzeti podatke za „{sym}“. Proverite simbol na finance.yahoo.com",
+}
+RO = {
+    "Prices": "Prețuri", "Cancel": "Anulează", "OK": "OK", "Remove": "Elimină",
+    "no network": "fără rețea", "timeout": "timp expirat",
+    "Yahoo rejected the request (rate limit?), retrying in 5 min":
+        "Yahoo a respins cererea (posibilă limită de cereri), reîncerc în 5 min",
+    "curl error {code}": "eroare curl {code}", "data error ({kind})": "eroare de date ({kind})",
+    "1 min": "1 min", "5 min": "5 min", "15 min": "15 min", "1 hour": "1 oră", "4 hours": "4 ore",
+    "Market open": "Piața este deschisă", "Pre-market": "Înainte de deschidere", "Post-market": "După închidere",
+    "Market closed": "Piața este închisă", "Trades 24/7": "Se tranzacționează 24/7",
+    "Jan": "ian", "Feb": "feb", "Mar": "mar", "Apr": "apr", "May": "mai", "Jun": "iun",
+    "Jul": "iul", "Aug": "aug", "Sep": "sep", "Oct": "oct", "Nov": "nov", "Dec": "dec",
+    "week": "săptămână", "month": "lună", "year": "an",
+    # menu
+    "⚠︎ no network": "⚠︎ fără rețea",
+    "{icon} {sym}: no data": "{icon} {sym}: fără date",
+    "↳ Position: {qty} × {price} = {value}  ({day} today)": "↳ Poziție: {qty} × {price} = {value}  ({day} azi)",
+    "↳ P/L: {pl} vs. average {cost}": "↳ Profit/pierdere: {pl} față de prețul mediu {cost}",
+    "↳ From 52-week high: {pct} (high {hi})": "↳ Față de maximul pe 52 de săptămâni: {pct} (max. {hi})",
+    "↳ Dividend: {amt} (ex-date {date})": "↳ Dividend: {amt} (data ex-dividend {date})",
+    "  ·  next ≈ {date}": "  ·  următorul ≈ {date}",
+    "↳ Last 12 months: {total} per share, yield {y}": "↳ Ultimele 12 luni: {total} pe acțiune, randament {y}",
+    "  ·  ≈ {inc}/year on your position": "  ·  ≈ {inc}/an pentru poziția deținută",
+    "↳ {label}: {price} ({ch} vs. close)": "↳ {label}: {price} ({ch} față de închidere)",
+    "updated {time}, every {every}": "actualizat {time}, interval {every}",
+    " · error: {err}": " · eroare: {err}",
+    "Σ Total: {total}   {day} ({pct}) today": "Σ Total: {total}   {day} ({pct}) azi",
+    "Σ P/L: {pl} ({pct}) on positions with a buy price":
+        "Σ Profit/pierdere: {pl} ({pct}) la pozițiile cu preț de cumpărare",
+    # settings menu
+    "⚙︎ Settings": "⚙︎ Setări",
+    "Up/down indicator in the bar": "Indicator de creștere/scădere în bara de meniu",
+    "🟢 Ⓠ 49.0 — dot before the icon": "🟢 Ⓠ 49.0 — punct înaintea pictogramei",
+    "🟢 49.0 — dot instead of the icon": "🟢 49.0 — punct în locul pictogramei",
+    "Ⓠ 49.0 — no indicator": "Ⓠ 49.0 — fără indicator",
+    "Show total value in the bar": "Afișează valoarea totală în bara de meniu",
+    "Notifications for big daily moves": "Notificări pentru variații zilnice mari",
+    "Notification threshold: {pct}% …": "Pragul notificărilor: {pct}% …",
+    "Notifications for new dividends": "Notificări pentru dividende noi",
+    "Notification sound": "Sunet de notificare", "No sound": "Fără sunet",
+    "Auto (system)": "Automat (conform sistemului)",
+    "Quantity: {v} …": "Cantitate: {v} …", "not set": "nespecificat",
+    "Average buy price: {v} …": "Preț mediu de cumpărare: {v} …",
+    "Average buy price: not set …": "Preț mediu de cumpărare: nespecificat …",
+    "Icon: {icon} …": "Pictogramă: {icon} …", "Show in the bar": "Afișează în bara de meniu",
+    "Price alerts": "Alerte de preț", "Remove level {price}": "Elimină nivelul {price}",
+    "Add level …": "Adaugă nivel …", "Refresh interval": "Interval de actualizare",
+    "Auto (crypto — 1 min, stocks/ETFs — 1 hour)": "Automat (cripto — 1 min, acțiuni/ETF-uri — 1 oră)",
+    "Every {name}": "Interval: {name}", "Remove from list": "Elimină din listă",
+    "Add ticker …": "Adaugă simbol …", "Refresh now": "Actualizează acum",
+    # notifications
+    "Price {price} (threshold {th}%)": "Preț {price} (prag {th}%)",
+    "{icon} {sym} reached {price}": "{icon} {sym}: s-a atins {price}", "Now {price}": "Acum {price}",
+    "{icon} {sym}: new dividend": "{icon} {sym}: dividend nou",
+    "{amt} per share{extra}": "{amt} pe acțiune{extra}",
+    " · ≈ {v} on your position": " · ≈ {v} pentru poziția deținută",
+    # dialogs
+    "Daily-move notification threshold, %": "Pragul variației zilnice pentru notificări, %",
+    "A number is required, e.g. 5": "Este necesar un număr, de ex. 5",
+    "How many {sym} do you hold? (empty or 0 = exclude from total)":
+        "Câte unități de {sym} dețineți? (necompletat sau 0 — nu se include în total)",
+    "A number is required, e.g. 0.25": "Este necesar un număr, de ex. 0.25",
+    "Average buy price of {sym}, $ (empty = no P/L)":
+        "Prețul mediu de cumpărare pentru {sym}, $ (necompletat — fără profit/pierdere)",
+    "A number is required, e.g. 48.5": "Este necesar un număr, de ex. 48.5",
+    "Icon for {sym} (a symbol or short text)": "Pictogramă pentru {sym} (un simbol sau text scurt)",
+    "Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be notified "
+    "when the price reaches it (from above or below).":
+        "Notificare când {sym} atinge un preț.\n{now}Introduceți prețul complet, de ex. 40000 — notificarea "
+        "apare când prețul ajunge la acest nivel (de sus sau de jos).",
+    "Now: {price}\n": "Acum: {price}\n",
+    "A full number is required, e.g. 40000": "Este necesar numărul complet, de ex. 40000",
+    "Remove {sym} from the list?": "Eliminați {sym} din listă?",
+    "Yahoo Finance ticker (e.g. ETH-USD, SPY, AAPL, ^GSPC)":
+        "Simbol Yahoo Finance (de ex. ETH-USD, SPY, AAPL, ^GSPC)",
+    "Invalid ticker. Letters, digits and . - = ^ are allowed":
+        "Simbol invalid. Sunt permise litere, cifre și . - = ^",
+    "{sym} is already in the list": "{sym} este deja în listă",
+    "Could not fetch data for “{sym}”. Check the ticker on finance.yahoo.com":
+        "Nu s-au putut obține date pentru „{sym}”. Verificați simbolul pe finance.yahoo.com",
+}
+TRANSLATIONS = {"ru": RU, "sr": SR, "ro": RO}
+LANGS = ("en", "ru", "sr", "ro")
 _LANG = "en"
 _SYSTEM_LANG = None
 
 
 def system_lang():
-    """'ru' if the first macOS preferred language is Russian, else 'en'."""
+    """'ru', 'sr' or 'ro' if the first macOS preferred language is Russian, Serbian or Romanian, else 'en'."""
     global _SYSTEM_LANG
     if _SYSTEM_LANG is None:
         _SYSTEM_LANG = "en"
@@ -143,8 +308,8 @@ def system_lang():
             out = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLanguages"],
                                  capture_output=True, text=True, timeout=3).stdout
             m = re.search(r'\(\s*"?([A-Za-z]{2,3})', out)
-            if m and m.group(1).lower() == "ru":
-                _SYSTEM_LANG = "ru"
+            if m and m.group(1).lower() in ("ru", "sr", "ro"):
+                _SYSTEM_LANG = m.group(1).lower()
         except Exception:  # noqa: S110 - language detection is best-effort
             pass
     return _SYSTEM_LANG
@@ -153,12 +318,12 @@ def system_lang():
 def set_lang(conf):
     global _LANG
     choice = conf.get("lang", "auto")
-    _LANG = choice if choice in ("en", "ru") else system_lang()
+    _LANG = choice if choice in LANGS else system_lang()
 
 
 def tr(text, **kw):
-    if _LANG == "ru":
-        text = RU.get(text, text)
+    if _LANG in TRANSLATIONS:
+        text = TRANSLATIONS[_LANG].get(text, text)
     return text.format(**kw) if kw else text
 
 
@@ -429,7 +594,7 @@ def handle(args):
 
     if cmd == "set_style" and sym in ("dot", "replace", "off"):
         conf["bar_style"] = sym
-    elif cmd == "set_lang" and sym in ("auto", "en", "ru"):
+    elif cmd == "set_lang" and sym in ("auto",) + LANGS:
         conf["lang"] = sym
     elif cmd == "toggle_total":
         conf["show_total"] = not conf["show_total"]
@@ -664,9 +829,15 @@ def render():
                 parts.append(f"{t['icon']} ⚠︎")
             else:
                 stale = "~" if t["sym"] in fails else ""
-                dot = "🟢" if e["pct"] >= 0 else "🔴"
+                # No dot while the exchange is closed: the move is stale, so show the bare icon.
+                dot = "" if e["state"] == "closed" else ("🟢" if e["pct"] >= 0 else "🔴")
                 style = conf["bar_style"]
-                head = dot if style == "replace" else (f"{dot} {t['icon']}" if style == "dot" else t["icon"])
+                if not dot or style == "off":
+                    head = t["icon"]
+                elif style == "replace":
+                    head = dot
+                else:
+                    head = f"{dot} {t['icon']}"
                 parts.append(f"{head} {stale}{fmt_bar_price(e['price'])}")
         if conf["show_total"] and total > 0:
             mark = "~" if any(net_stale(t) for t in conf["tickers"] if t["qty"] > 0) else ""
@@ -756,7 +927,8 @@ def render():
 
     # --- settings ---
     print("---")
-    print(tr("⚙︎ Settings"))
+    # the parent item gets an explicit no-op action so SwiftBar always renders it as enabled
+    print(f"{tr('⚙︎ Settings')} | bash=/usr/bin/true terminal=false")
 
     def chk(on):
         return " checked=true" if on else ""
@@ -774,17 +946,20 @@ def render():
     print(f"----{tr('No sound')} | {act('set_sound', 'off')}" + chk(not conf.get("sound")))
     for snd in SOUNDS:
         print(f"----{snd} | {act('set_sound', snd)}" + chk(conf.get("sound") == snd))
-    print("--" + tr("Language"))
-    for key, name in (("auto", tr("Auto (system)")), ("en", "English"), ("ru", "Русский")):
+    print("--🌐 Language")  # always English, so it is findable in any UI language
+    names = (("auto", tr("Auto (system)")), ("en", "English"), ("ru", "Русский"),
+             ("sr", "Srpski (latinica)"), ("ro", "Română"))
+    for key, name in names:
         print(f"----{name} | {act('set_lang', key)}" + chk(conf.get("lang", "auto") == key))
     print("-----")
     for t in conf["tickers"]:
         sym, e = t["sym"], entry_of(t)
         qty = fmt_qty(t["qty"]) if t["qty"] else tr("not set")
-        cost = fmt_price(t["cost"]) if t["cost"] else tr("not set (price)")
+        cost_label = (tr("Average buy price: {v} …", v=fmt_price(t["cost"])) if t["cost"]
+                      else tr("Average buy price: not set …"))
         print(f"--{t['icon']} {sym}")
         print(f"----{tr('Quantity: {v} …', v=qty)} | {act('set_qty', sym)}")
-        print(f"----{tr('Average buy price: {v} …', v=cost)} | {act('set_cost', sym)}")
+        print(f"----{cost_label} | {act('set_cost', sym)}")
         print(f"----{tr('Icon: {icon} …', icon=t['icon'])} | {act('set_icon', sym)}")
         print(f"----{tr('Show in the bar')} | {act('toggle_bar', sym)}" + chk(t["bar"]))
         print("----" + tr("Price alerts"))
