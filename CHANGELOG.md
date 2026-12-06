@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- The 🟢/🔴 indicator is hidden while a stock's exchange is closed (the bar shows the bare ticker icon); it stays during pre-/post-market and for crypto.
+
 ## [1.0.1] - 2026-12-05
 
 ### Fixed

@@ -27,8 +27,8 @@ def live_chart(price, prev, instrument="ETF", currency="USD", state="closed"):
     now = time.time()
     far = {"start": now - 9e5, "end": now - 8e5}
     periods = {"pre": dict(far), "regular": dict(far), "post": dict(far)}
-    if state in ("pre", "post"):
-        periods[state] = {"start": now - 100, "end": now + 100}
+    if state in ("pre", "open", "post"):
+        periods["regular" if state == "open" else state] = {"start": now - 100, "end": now + 100}
     return {
         "meta": {"regularMarketPrice": price, "chartPreviousClose": prev, "instrumentType": instrument,
                  "currency": currency, "currentTradingPeriod": periods},
@@ -186,7 +186,7 @@ class RenderTests(unittest.TestCase):
     def test_bar_line_and_menu(self):
         self.write_conf()
         lines = self.render()
-        self.assertEqual(lines[0], "🔴 Ⓠ 49.0   🔴 ₿ 42.9   Σ $15.6k")
+        self.assertEqual(lines[0], "Ⓠ 49.0   🔴 ₿ 42.9   Σ $15.6k")
         text = "\n".join(lines)
         self.assertIn("P/L", text)
         self.assertIn("Dividend", text)
@@ -194,10 +194,23 @@ class RenderTests(unittest.TestCase):
 
     def test_indicator_styles(self):
         self.write_conf(bar_style="replace", show_total=False)
-        self.assertEqual(self.render()[0], "🔴 49.0   🔴 42.9")
+        self.assertEqual(self.render()[0], "Ⓠ 49.0   🔴 42.9")
         self.write_conf(bar_style="off", show_total=False)
         Path(self.pm.CACHE).unlink()
         self.assertEqual(self.render()[0], "Ⓠ 49.0   ₿ 42.9")
+
+    def test_no_dot_when_market_closed_but_dot_in_extended_hours(self):
+        self.write_conf(show_total=False)
+        self.assertEqual(self.render()[0], "Ⓠ 49.0   🔴 ₿ 42.9")  # closed stock: bare icon
+        self.write_conf(show_total=False, bar_style="replace")
+        Path(self.pm.CACHE).unlink()
+        self.assertEqual(self.render()[0], "Ⓠ 49.0   🔴 42.9")
+        for state in ("pre", "post", "open"):
+            with mock.patch.object(self.pm, "get_chart", side_effect=lambda s, p, st=state: (
+                    hist_chart() if "range=1y" in p else live_chart(49.0, 50.1, state=st))):
+                self.write_conf(show_total=False)
+                Path(self.pm.CACHE).unlink(missing_ok=True)
+                self.assertTrue(self.render()[0].startswith("🔴 Ⓠ 49.0"), state)
 
     def test_price_level_alert_fires_once_and_is_removed(self):
         self.write_conf()

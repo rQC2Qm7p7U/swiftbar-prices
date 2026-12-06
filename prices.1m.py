@@ -665,9 +665,15 @@ def render():
                 parts.append(f"{t['icon']} ⚠︎")
             else:
                 stale = "~" if t["sym"] in fails else ""
-                dot = "🟢" if e["pct"] >= 0 else "🔴"
+                # No dot while the exchange is closed: the move is stale, so show the bare icon.
+                dot = "" if e["state"] == "closed" else ("🟢" if e["pct"] >= 0 else "🔴")
                 style = conf["bar_style"]
-                head = dot if style == "replace" else (f"{dot} {t['icon']}" if style == "dot" else t["icon"])
+                if not dot or style == "off":
+                    head = t["icon"]
+                elif style == "replace":
+                    head = dot
+                else:
+                    head = f"{dot} {t['icon']}"
                 parts.append(f"{head} {stale}{fmt_bar_price(e['price'])}")
         if conf["show_total"] and total > 0:
             mark = "~" if any(net_stale(t) for t in conf["tickers"] if t["qty"] > 0) else ""
