@@ -103,6 +103,7 @@ RU = {
     "Add level …": "Добавить уровень …", "Refresh interval": "Обновлять",
     "Auto (crypto — 1 min, stocks/ETFs — 1 hour)": "Авто (крипто — 1 мин, акции/ETF — 1 час)",
     "Every {name}": "Раз в {name}", "Remove from list": "Удалить из списка",
+    "Change ticker …": "Сменить тикер …",
     "Add ticker …": "Добавить тикер …", "Refresh now": "Обновить сейчас",
     # notifications
     "Price {price} (threshold {th}%)": "Цена {price} (порог {th}%)",
@@ -181,6 +182,7 @@ SR = {
     "Add level …": "Dodaj nivo …", "Refresh interval": "Osvežavanje",
     "Auto (crypto — 1 min, stocks/ETFs — 1 hour)": "Automatski (kripto — 1 min, akcije/ETF — 1 sat)",
     "Every {name}": "Interval: {name}", "Remove from list": "Ukloni sa liste",
+    "Change ticker …": "Promeni simbol …",
     "Add ticker …": "Dodaj simbol …", "Refresh now": "Osveži odmah",
     # notifications
     "Price {price} (threshold {th}%)": "Cena {price} (prag {th}%)",
@@ -261,6 +263,7 @@ RO = {
     "Add level …": "Adaugă nivel …", "Refresh interval": "Interval de actualizare",
     "Auto (crypto — 1 min, stocks/ETFs — 1 hour)": "Automat (cripto — 1 min, acțiuni/ETF-uri — 1 oră)",
     "Every {name}": "Interval: {name}", "Remove from list": "Elimină din listă",
+    "Change ticker …": "Schimbă simbolul …",
     "Add ticker …": "Adaugă simbol …", "Refresh now": "Actualizează acum",
     # notifications
     "Price {price} (threshold {th}%)": "Preț {price} (prag {th}%)",
@@ -364,7 +367,7 @@ def save_json(path, data):
 
 def load_conf():
     conf = load_json(CONF, None)
-    if not isinstance(conf, dict) or not conf.get("tickers"):
+    if not isinstance(conf, dict) or not isinstance(conf.get("tickers"), list):
         conf = json.loads(json.dumps(DEFAULT_CONF))
         save_json(CONF, conf)
     if "bar_style" not in conf:  # migrate the old boolean "bar_color" setting
@@ -660,24 +663,31 @@ def handle(args):
     elif cmd == "remove" and t:
         if confirm(tr("Remove {sym} from the list?", sym=sym), tr("Remove")):
             conf["tickers"].remove(t)
-    elif cmd == "add":
-        v = ask(tr("Yahoo Finance ticker (e.g. ETH-USD, SPY, AAPL, ^GSPC)"))
+    elif cmd in ("add", "change"):
+        v = ask(tr("Yahoo Finance ticker (e.g. ETH-USD, SPY, AAPL, ^GSPC)"), sym if cmd == "change" else "")
         if v:
             v = v.upper().strip()
             if not SYMBOL_RE.match(v):
                 message(tr("Invalid ticker. Letters, digits and . - = ^ are allowed"))
             elif find(conf, v):
-                message(tr("{sym} is already in the list", sym=v))
+                if not (cmd == "change" and v == sym):
+                    message(tr("{sym} is already in the list", sym=v))
             else:
                 try:
                     entry = fetch(v)
-                    conf["tickers"].append({"sym": v, "icon": v, "qty": 0, "cost": 0,
-                                            "bar": False, "interval": None, "alerts": []})
+                except Exception:
+                    message(tr("Could not fetch data for “{sym}”. Check the ticker on finance.yahoo.com", sym=v))
+                else:
+                    new = {"sym": v, "icon": v, "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []}
+                    if cmd == "change" and t:  # replace in place: keep the position and the bar setting
+                        new["bar"] = t["bar"]
+                        new["interval"] = t.get("interval")
+                        conf["tickers"][conf["tickers"].index(t)] = new
+                    else:
+                        conf["tickers"].append(new)
                     cache = load_json(CACHE, {})
                     cache[v] = entry
                     save_json(CACHE, cache)
-                except Exception:
-                    message(tr("Could not fetch data for “{sym}”. Check the ticker on finance.yahoo.com", sym=v))
     elif cmd == "refresh_now":
         cache = load_json(CACHE, {})
         for e in cache.values():
@@ -972,6 +982,7 @@ def render():
         for secs in INTERVALS:
             print(f"------{tr('Every {name}', name=interval_name(secs))} | {act('set_interval', sym, secs)}"
                   + chk(t.get("interval") == secs))
+        print(f"----{tr('Change ticker …')} | {act('change', sym)}")
         print(f"----{tr('Remove from list')} | {act('remove', sym)}")
     print("-----")
     print(f"--{tr('Add ticker …')} | {act('add')}")
