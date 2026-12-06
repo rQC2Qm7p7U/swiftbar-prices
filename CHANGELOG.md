@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-06
+
 ### Fixed
 - Quotes in a subunit (London pence `GBp`/`GBX`, South African cents `ZAc`, Israeli agorot `ILA`) were treated as
   US dollars, so a share at 1250p showed as `$1,250.00`. Prices, the extended-hours price, the 52-week high, the
