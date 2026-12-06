@@ -146,6 +146,7 @@ class Totals(NamedTuple):
     basis: float  # cost basis of the positions that have a buy price
     basis_value: float  # current value of those positions
     missing: list[str]  # tickers left out because no exchange rate is known yet
+    rates: dict[str, float]  # USD per 1 unit of each foreign currency that is part of the total
 
 
 class Hist(TypedDict):
@@ -190,6 +191,7 @@ RU = {
     " · error: {err}": " · ошибка: {err}",
     "Σ Total: {total}   {day} ({pct}) today": "Σ Всего: {total}   {day} ({pct}) за день",
     "↳ Not in the total, no exchange rate yet: {syms}": "↳ Не вошло в итог, курс валюты пока неизвестен: {syms}",
+    "↳ Converted to USD at: {rates}": "↳ Пересчитано в USD по курсу: {rates}",
     "Σ P/L: {pl} ({pct}) on positions with a buy price": "Σ Прибыль: {pl} ({pct}) по позициям с ценой покупки",
     # settings menu
     "⚙︎ Settings": "⚙︎ Настройки",
@@ -281,6 +283,7 @@ SR = {
     " · error: {err}": " · greška: {err}",
     "Σ Total: {total}   {day} ({pct}) today": "Σ Ukupno: {total}   {day} ({pct}) danas",
     "↳ Not in the total, no exchange rate yet: {syms}": "↳ Nije u ukupnom iznosu, kurs valute još nije poznat: {syms}",
+    "↳ Converted to USD at: {rates}": "↳ Preračunato u USD po kursu: {rates}",
     "Σ P/L: {pl} ({pct}) on positions with a buy price":
         "Σ Dobit/gubitak: {pl} ({pct}) po pozicijama sa unetom kupovnom cenom",
     # settings menu
@@ -375,6 +378,7 @@ RO = {
     "Σ Total: {total}   {day} ({pct}) today": "Σ Total: {total}   {day} ({pct}) azi",
     "↳ Not in the total, no exchange rate yet: {syms}":
         "↳ Nu intră în total, cursul valutar nu este încă cunoscut: {syms}",
+    "↳ Converted to USD at: {rates}": "↳ Convertit în USD la cursul: {rates}",
     "Σ P/L: {pl} ({pct}) on positions with a buy price":
         "Σ Profit/pierdere: {pl} ({pct}) la pozițiile cu preț de cumpărare",
     # settings menu
@@ -1386,6 +1390,7 @@ class Run:
         """Portfolio totals in USD; positions in other currencies are converted at the latest exchange rate."""
         total = day_prev = basis = basis_value = 0.0
         missing: list[str] = []
+        rates: dict[str, float] = {}
         for t in self.conf["tickers"]:
             e = self.entry_of(t)
             if not e or t["qty"] <= 0:
@@ -1394,12 +1399,14 @@ class Run:
             if rate is None:
                 missing.append(t["sym"])
                 continue
+            if e["cur"] != "USD":
+                rates[e["cur"]] = rate
             total += t["qty"] * e["price"] * rate
             day_prev += t["qty"] * e["prev"] * rate
             if t["cost"] > 0:
                 basis += t["qty"] * t["cost"] * rate
                 basis_value += t["qty"] * e["price"] * rate
-        return Totals(total, day_prev, basis, basis_value, missing)
+        return Totals(total, day_prev, basis, basis_value, missing, rates)
 
 
 # ---------- refreshing data ----------
@@ -1706,7 +1713,7 @@ def print_dropdown(r: Run, totals: Totals) -> None:
             if t["sym"] in r.fails:
                 print(f"↳ {r.fails[t['sym']]['err']} | {sub}")
 
-    total, day_prev, basis, basis_value, missing = totals
+    total, day_prev, basis, basis_value, missing, rates = totals
     if total > 0:
         day = total - day_prev
         pct = day / day_prev * 100 if day_prev else 0
@@ -1730,6 +1737,9 @@ def print_dropdown(r: Run, totals: Totals) -> None:
                 )
                 + f" | color={GREEN if pl >= 0 else RED}"
             )
+    if rates:
+        converted = ", ".join(f"1 {cur} = ${rate:.4f}" for cur, rate in sorted(rates.items()))
+        print(tr("↳ Converted to USD at: {rates}", rates=converted) + f" | {sub}")
     if missing:
         if total <= 0:
             print("---")

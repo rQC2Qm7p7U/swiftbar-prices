@@ -65,7 +65,37 @@ class CurrencyTests(unittest.TestCase):
         self.assertIn("Σ Total: $1,600.00", text)
         self.assertIn("€100.00", text)  # the ticker itself is still shown in its own currency
         self.assertNotIn("no exchange rate", text)
+        self.assertIn("↳ Converted to USD at: 1 EUR = $1.1000", text)
         self.assertEqual(self.cache()["_fx"]["EUR"]["rate"], 1.10)
+
+    def test_the_rate_line_lists_only_currencies_that_are_in_the_total(self):
+        self.write_conf([ticker("QQQI", qty=10)])
+        self.assertNotIn("Converted", "\n".join(self.render()))  # USD only: nothing was converted
+        self.write_conf([ticker("QQQI", qty=10), ticker("SAP.DE", qty=0)])  # EUR ticker without a position
+        self.assertNotIn("Converted", "\n".join(self.render()))
+        self.fx_rate = None
+        self.write_conf([ticker("QQQI", qty=10), ticker("SAP.DE", qty=10)])  # position left out: no rate to show
+        text = "\n".join(self.render())
+        self.assertNotIn("Converted", text)
+        self.assertIn("no exchange rate yet", text)
+
+    def test_the_rate_line_lists_every_currency_sorted(self):
+        def chart(symbol, params):
+            if "range=1y" in params:
+                raise self.pm.FetchError("no history")
+            rates = {"EURUSD=X": 1.1, "GBPUSD=X": 1.25}
+            if symbol in rates:
+                return live_chart(rates[symbol], 1.0)
+            return (
+                live_chart(1000.0, 1000.0, currency="GBp")
+                if symbol == "VOD.L"
+                else live_chart(100.0, 98.0, currency="EUR")
+            )
+
+        self.write_conf([ticker("VOD.L", qty=1), ticker("SAP.DE", qty=1)])
+        with mock.patch.object(self.pm, "get_chart", side_effect=chart):
+            text = "\n".join(self.render())
+        self.assertIn("↳ Converted to USD at: 1 EUR = $1.1000, 1 GBP = $1.2500", text)
 
     def test_day_change_and_profit_use_the_rate_too(self):
         self.write_conf([ticker("SAP.DE", qty=10, cost=90)])

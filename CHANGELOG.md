@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- Under the portfolio total the menu now lists the exchange rates used for positions in other currencies
+  (`↳ Converted to USD at: 1 EUR = $1.1000, 1 GBP = $1.2500`), so it is clear that the total is converted.
+
 ## [1.5.2] - 2026-12-06
 
 ### Fixed
