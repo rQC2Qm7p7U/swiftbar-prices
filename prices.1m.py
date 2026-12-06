@@ -160,6 +160,7 @@ SOUNDS = [
     "Purr",
     "Tink",
 ]
+SOUND_RE = re.compile(r"[A-Za-z0-9 _-]{1,40}")  # a file name in /System/Library/Sounds, never a path
 CUR = {"USD": "$", "EUR": "€", "GBP": "£"}
 
 # ---------- localization ----------
@@ -615,7 +616,7 @@ def clean_conf(conf: Any) -> Conf:
     if conf["bar_style"] not in ("dot", "replace", "off"):
         conf["bar_style"] = DEFAULT_CONF["bar_style"]
     conf["alert_pct"] = clean_num(conf["alert_pct"], DEFAULT_CONF["alert_pct"], positive=True)
-    if conf["sound"] is not None and not isinstance(conf["sound"], str):
+    if conf["sound"] is not None and not (isinstance(conf["sound"], str) and SOUND_RE.fullmatch(conf["sound"])):
         conf["sound"] = DEFAULT_CONF["sound"]
     conf["tickers"] = [t for t in conf["tickers"] if isinstance(t, dict) and SYMBOL_RE.match(str(t.get("sym", "")))]
     for t in conf["tickers"]:
@@ -946,7 +947,9 @@ def install_release(tag: str) -> None:
 # ---------- actions invoked from the menu ----------
 def esc(s: Any) -> str:
     """Escape a value for use inside an AppleScript string literal."""
-    return str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    out = str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+    out = out.replace("\t", "\\t")
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", "", out)  # any other control or line-separator character
 
 
 def ask(prompt: str, default: str = "") -> str | None:
@@ -980,7 +983,7 @@ def message(text: str) -> None:
 
 def play_sound(name: str | None) -> None:
     path = f"/System/Library/Sounds/{name}.aiff"
-    if name and os.path.exists(path):
+    if name and SOUND_RE.fullmatch(name) and os.path.exists(path):
         subprocess.Popen(
             ["/usr/bin/afplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
         )
@@ -1080,7 +1083,10 @@ def cmd_toggle_div_alerts(conf: Conf, sym: str, opt: str) -> None:
 
 @command("set_sound")
 def cmd_set_sound(conf: Conf, sym: str, opt: str) -> None:
-    conf["sound"] = None if sym in ("", "off") else sym
+    if sym in ("", "off"):
+        conf["sound"] = None
+    elif SOUND_RE.fullmatch(sym):
+        conf["sound"] = sym
     play_sound(conf["sound"])  # short preview
 
 
@@ -1280,10 +1286,21 @@ def handle(args: list[str]) -> None:
         save_json(CONF, conf)
 
 
+def menu_param(value: object) -> str:
+    """A value for a SwiftBar `paramN="..."` attribute. SwiftBar has no escaping inside the quotes, so a quote,
+    pipe, backslash or line break would end the attribute or the menu line (and could add attributes or lines of
+    its own): such values are refused instead of being passed through."""
+    text = str(value)
+    if not text.isprintable() or any(ch in text for ch in '"\\|'):
+        raise ValueError(f"unsafe menu parameter: {text!r}")
+    return text
+
+
 def act(*args: object) -> str:
-    p = f'bash="{sys.executable}" param1="{SCRIPT}"'
+    """The attributes of a menu line that runs this script with `args` when clicked."""
+    p = f'bash="{menu_param(sys.executable)}" param1="{menu_param(SCRIPT)}"'
     for i, a in enumerate(args, 2):
-        p += f' param{i}="{a}"'
+        p += f' param{i}="{menu_param(a)}"'
     return p + " terminal=false refresh=true"
 
 

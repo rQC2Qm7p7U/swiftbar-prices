@@ -22,6 +22,10 @@ and the affected version. You can expect an initial response within a few days.
   private key never leaves the maintainer's machine.
 - Subprocesses (`curl`, `osascript`, `afplay`) are called with argument lists, never via a shell.
 - Tickers, icons and currency codes are validated or sanitized before use in menu lines and
-  AppleScript; AppleScript string literals are escaped.
+  AppleScript; AppleScript string literals are escaped (quotes, backslashes and every control or line-separator
+  character).
+- SwiftBar has no escaping inside `paramN="..."`, so every value placed in a click action is checked and refused if
+  it contains a quote, pipe, backslash or non-printable character. Notification sound names must match
+  `[A-Za-z0-9 _-]{1,40}` (a name in `/System/Library/Sounds`, never a path).
 - Config and cache files (which reveal holdings) are written with mode `0600`.
 - Never commit your `~/.config/swiftbar_prices.json`; it is outside the repository by design.

@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Security
+- Hardening, no known exploit: values placed in a menu click action (`paramN="..."`) are refused if they contain a
+  quote, pipe, backslash or non-printable character, instead of relying on every caller having validated them.
+- AppleScript string escaping now also covers carriage returns, tabs and other control or line-separator characters.
+- Notification sound names are restricted to plain file names, so a hand-edited config cannot make the plugin play
+  an arbitrary file path.
+
 ## [1.5.0] - 2026-12-06
 
 ### Fixed
