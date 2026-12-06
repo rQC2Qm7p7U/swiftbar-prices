@@ -7,6 +7,7 @@ import os
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -250,6 +251,146 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(h["divs"], sorted(h["divs"]))
         self.assertTrue(all(h[k] is not None for k in ("w", "m", "y")))
 
+    def curl_failing(self, code):
+        return mock.patch.object(self.pm.subprocess, "run",
+                                 side_effect=subprocess.CalledProcessError(code, "curl"))
+
+    def test_no_network_does_not_retry_the_second_host(self):
+        for code in (6, 7, 28):
+            with self.curl_failing(code) as run:
+                with self.assertRaises(self.pm.FetchError) as cm:
+                    self.pm.get_chart("QQQI", "range=1d")
+            self.assertTrue(cm.exception.net)
+            self.assertEqual(run.call_count, 1, code)
+
+    def test_timeout_does_not_retry_the_second_host(self):
+        err = subprocess.TimeoutExpired("curl", 15)
+        with mock.patch.object(self.pm.subprocess, "run", side_effect=err) as run:
+            with self.assertRaises(self.pm.FetchError) as cm:
+                self.pm.get_chart("QQQI", "range=1d")
+        self.assertTrue(cm.exception.net)
+        self.assertEqual(run.call_count, 1)
+
+    def test_rejected_request_falls_back_to_the_second_host(self):
+        with self.curl_failing(22) as run:
+            with self.assertRaises(self.pm.FetchError) as cm:
+                self.pm.get_chart("QQQI", "range=1d")
+        self.assertFalse(cm.exception.net)
+        self.assertEqual(run.call_count, len(self.pm.HOSTS))
+
+    def test_fetch_all_runs_concurrently_and_keeps_errors(self):
+        barrier = threading.Barrier(3, timeout=5)   # only passes if all three run at the same time
+
+        def fn(sym):
+            barrier.wait()
+            if sym == "B":
+                raise self.pm.FetchError("boom")
+            return sym.lower()
+
+        res = self.pm.fetch_all(fn, ["A", "B", "C"])
+        self.assertEqual(list(res), ["A", "B", "C"])
+        self.assertEqual((res["A"], res["C"]), ("a", "c"))
+        self.assertIsInstance(res["B"], self.pm.FetchError)
+        self.assertEqual(self.pm.fetch_all(fn, []), {})
+
+
+class StorageTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.home = self._tmp.name
+        self.pm = load_plugin(self.home)
+
+    def test_save_json_leaves_no_temp_files_and_is_private(self):
+        self.pm.save_json(self.pm.CACHE, {"a": 1})
+        self.assertEqual(json.loads(Path(self.pm.CACHE).read_text()), {"a": 1})
+        self.assertEqual(stat.S_IMODE(os.stat(self.pm.CACHE).st_mode), 0o600)
+        self.assertEqual(os.listdir(os.path.dirname(self.pm.CACHE)), [os.path.basename(self.pm.CACHE)])
+
+    def test_failed_save_keeps_the_old_file_and_cleans_up(self):
+        self.pm.save_json(self.pm.CACHE, {"a": 1})
+        self.pm.save_json(self.pm.CACHE, {"bad": object()})   # not serializable
+        self.assertEqual(json.loads(Path(self.pm.CACHE).read_text()), {"a": 1})
+        self.assertEqual(os.listdir(os.path.dirname(self.pm.CACHE)), [os.path.basename(self.pm.CACHE)])
+
+    def test_concurrent_saves_never_corrupt_the_file(self):
+        def worker(n):
+            for i in range(30):
+                self.pm.save_json(self.pm.CACHE, {"n": n, "i": i, "pad": "x" * 2000})
+
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(6)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        json.loads(Path(self.pm.CACHE).read_text())   # valid JSON
+        self.assertEqual(os.listdir(os.path.dirname(self.pm.CACHE)), [os.path.basename(self.pm.CACHE)])
+
+    def test_lock_is_exclusive_and_times_out_instead_of_hanging(self):
+        order = []
+        with self.pm.locked():
+            def other():
+                with self.pm.locked():
+                    order.append("other")
+            th = threading.Thread(target=other)
+            th.start()
+            time.sleep(0.2)
+            order.append("first")   # the second holder must still be waiting
+        th.join()
+        self.assertEqual(order, ["first", "other"])
+        with self.pm.locked():
+            start = time.monotonic()
+            with self.pm.locked(timeout=0.2):   # lock is taken: give up and carry on
+                pass
+            self.assertLess(time.monotonic() - start, 2)
+
+    def test_hand_edited_config_with_wrong_types_is_sanitized(self):
+        Path(self.pm.CONF).parent.mkdir(parents=True, exist_ok=True)
+        Path(self.pm.CONF).write_text(json.dumps({
+            "tickers": [
+                {"sym": "QQQI", "icon": 5, "qty": "5", "cost": None, "bar": None, "interval": "60",
+                 "alerts": [{"price": "x"}, {"price": -1}, {"price": 10, "dir": "sideways"}, "junk",
+                            {"price": 20, "dir": "below"}]},
+                {"sym": "BTC-USD", "qty": -3, "cost": float("nan"), "bar": False, "interval": 300, "alerts": 7},
+                "not a dict",
+            ],
+            "show_total": "yes", "alerts": 1, "alert_pct": "5", "bar_style": "weird", "sound": 3,
+        }))
+        conf = self.pm.load_conf()
+        q, b = conf["tickers"]
+        self.assertEqual((q["qty"], q["cost"], q["bar"], q["interval"]), (0, 0, True, None))
+        self.assertEqual(q["alerts"], [{"dir": None, "price": 10}, {"dir": "below", "price": 20}])
+        self.assertEqual((b["qty"], b["cost"], b["bar"], b["interval"], b["alerts"]), (0, 0, False, 300, []))
+        self.assertEqual((conf["show_total"], conf["alerts"], conf["alert_pct"], conf["bar_style"], conf["sound"]),
+                         (True, True, 5.0, "dot", "Glass"))
+
+    def test_valid_config_is_left_unchanged(self):
+        self.pm.save_json(self.pm.CONF, {
+            "tickers": [{"sym": "QQQI", "icon": "Ⓠ", "qty": 100, "cost": 50.5, "bar": True, "interval": 900,
+                         "alerts": [{"dir": "above", "price": 60}]}],
+            "lang": "en", "bar_style": "replace", "show_total": False, "alerts": False, "alert_pct": 3.5,
+            "div_alerts": False, "sound": None})
+        conf = self.pm.load_conf()
+        self.assertEqual(conf["tickers"][0], {"sym": "QQQI", "icon": "Ⓠ", "qty": 100, "cost": 50.5, "bar": True,
+                                              "interval": 900, "alerts": [{"dir": "above", "price": 60}]})
+        self.assertEqual((conf["bar_style"], conf["alert_pct"], conf["sound"]), ("replace", 3.5, None))
+
+    def test_malformed_menu_commands_do_not_crash(self):
+        self.pm.save_json(self.pm.CONF, {"tickers": [
+            {"sym": "QQQI", "icon": "Q", "qty": 1, "cost": 0, "bar": True, "interval": None,
+             "alerts": [{"dir": "above", "price": 60}]}]})
+        for args in (["bar_fmt", "QQQI"], ["bar_fmt", "QQQI", "x"], ["set_interval", "QQQI"],
+                     ["set_interval", "QQQI", "abc"], ["set_interval", "QQQI", "-5"], ["del_alert", "QQQI"],
+                     ["del_alert", "QQQI", "x"], ["del_alert", "QQQI", "-1"], ["del_alert", "QQQI", "99"],
+                     ["nope"], ["set_qty"]):
+            self.pm.handle(args)
+        t = self.pm.load_conf()["tickers"][0]
+        self.assertEqual((t["interval"], t.get("fmt"), len(t["alerts"])), (None, None, 1))
+        self.pm.handle(["set_interval", "QQQI", "900"])
+        self.pm.handle(["del_alert", "QQQI", "0"])
+        t = self.pm.load_conf()["tickers"][0]
+        self.assertEqual((t["interval"], t["alerts"]), (900, []))
+
 
 class RenderTests(unittest.TestCase):
     def setUp(self):
@@ -297,6 +438,65 @@ class RenderTests(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             self.pm.render()
         return buf.getvalue().splitlines()
+
+    def test_price_requests_run_in_parallel(self):
+        self.write_conf()
+        barrier = threading.Barrier(2, timeout=5)   # both tickers must be requested at the same time
+        inner = self.pm.get_chart.side_effect
+
+        def chart(symbol, params):
+            if "range=1d" in params:
+                barrier.wait()
+            return inner(symbol, params)
+
+        with mock.patch.object(self.pm, "get_chart", side_effect=chart):
+            lines = self.render()
+        self.assertEqual(lines[0], "Ⓠ 49.0   🔴 ₿ 42.9   Σ $15.6k")
+
+    def test_changes_made_during_a_refresh_are_not_overwritten(self):
+        self.write_conf()
+        conf = json.loads(Path(self.pm.CONF).read_text())
+        conf["tickers"][0]["alerts"] = [{"dir": "above", "price": 45}]   # fires during this run
+        Path(self.pm.CONF).write_text(json.dumps(conf))
+        inner = self.pm.get_chart.side_effect
+        done = []
+
+        def chart(symbol, params):
+            if "range=1d" in params and not done:   # a menu click lands while the requests are in flight
+                done.append(1)
+                edited = json.loads(Path(self.pm.CONF).read_text())
+                edited["tickers"][1]["icon"] = "B"
+                edited["tickers"][0]["alerts"].append({"dir": "above", "price": 70})
+                Path(self.pm.CONF).write_text(json.dumps(edited))
+                Path(self.pm.CACHE).parent.mkdir(parents=True, exist_ok=True)
+                cache = json.loads(Path(self.pm.CACHE).read_text()) if os.path.exists(self.pm.CACHE) else {}
+                cache["NEW"] = {"price": 1, "prev": 1, "pct": 0, "kind": "stock", "state": "closed",
+                                "ext": None, "cur": "USD", "ts": time.time()}
+                Path(self.pm.CACHE).write_text(json.dumps(cache))
+            return inner(symbol, params)
+
+        with mock.patch.object(self.pm, "get_chart", side_effect=chart):
+            self.render()
+        saved = json.loads(Path(self.pm.CONF).read_text())
+        self.assertEqual(saved["tickers"][1]["icon"], "B")                       # the click survived
+        self.assertEqual(saved["tickers"][0]["alerts"], [{"dir": "above", "price": 70}])   # 45 fired, 70 kept
+        self.assertIn("NEW", json.loads(Path(self.pm.CACHE).read_text()))        # foreign cache entries survive
+        self.assertEqual(len(self.notes), 1)
+
+    def test_menu_click_keeps_alerts_removed_by_a_refresh(self):
+        self.write_conf()
+        conf = json.loads(Path(self.pm.CONF).read_text())
+        conf["tickers"][0]["alerts"] = [{"dir": "above", "price": 45}]
+        Path(self.pm.CONF).write_text(json.dumps(conf))
+
+        def slow_dialog(*a, **k):   # the refresh fires and removes the alert while the dialog is open
+            self.render()
+            return "7"
+
+        with mock.patch.object(self.pm, "ask", side_effect=slow_dialog):
+            self.pm.handle(["set_qty", "QQQI"])
+        t = json.loads(Path(self.pm.CONF).read_text())["tickers"][0]
+        self.assertEqual((t["qty"], t["alerts"]), (7, []))
 
     def test_bar_line_and_menu(self):
         self.write_conf()

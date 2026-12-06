@@ -12,7 +12,11 @@
 """SwiftBar plugin: prices in the macOS menu bar. See README.md for details."""
 
 import ast
+import contextlib
+import copy
+import fcntl
 import json
+import math
 import os
 import re
 import shutil
@@ -21,6 +25,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 __version__ = "1.3.0"
@@ -45,6 +50,7 @@ RELEASE_PUBKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHLCyjKuBRVgpCcgVGB3ErHFwe
 ASSET, ASSET_SIG = "prices.1m.py", "prices.1m.py.sig"
 
 HIST_EVERY = 6 * 3600      # how often to refresh the yearly data and dividends
+MAX_PARALLEL = 6           # simultaneous Yahoo requests
 FAIL_BACKOFF = 300         # pause after a failed price request
 HIST_BACKOFF = 3600        # pause after a failed history request
 NET_CODES = {6, 7, 28, 35, 52, 56}   # curl exit codes meaning "no network" / timeout
@@ -401,34 +407,103 @@ def load_json(path, default):
 
 
 def save_json(path, data):
+    """Atomic write through a unique temp file, so concurrent runs never share or corrupt it."""
+    tmp = None
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # portfolio data: owner-only
+        directory = os.path.dirname(path)
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix="." + os.path.basename(path) + ".")  # mode 0600: owner-only
         with os.fdopen(fd, "w") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
+        tmp = None
     except Exception:  # noqa: S110 - saving is best-effort; the next run retries
         pass
+    finally:
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
+@contextlib.contextmanager
+def locked(timeout=10.0):
+    """Serialize read-modify-write cycles of the config and cache between concurrent runs.
+
+    The lock is only held for the short merge-and-save step, never during network requests or dialogs. If it can't
+    be taken within `timeout` seconds (stuck process, unwritable folder) we go on without it rather than hang."""
+    fd = None
+    try:
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        fd = os.open(CACHE + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+    except OSError:  # noqa: S110 - locking is best-effort
+        pass
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)  # closing the descriptor releases the lock
+
+
+def is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def clean_num(v, default=0, positive=False):
+    """`v` if it is a finite number (>= 0, or > 0 if `positive`), else `default`. Hand-edited configs must not crash."""
+    return v if is_num(v) and (v > 0 if positive else v >= 0) else default
+
+
+def clean_alerts(alerts):
+    out = []
+    for a in alerts if isinstance(alerts, list) else []:
+        if isinstance(a, dict) and is_num(a.get("price")) and a["price"] > 0:
+            out.append({"dir": a.get("dir") if a.get("dir") in ("above", "below") else None, "price": a["price"]})
+    return out
+
+
+def clean_conf(conf):
+    """Coerce every setting to the type the rest of the code relies on, falling back to the defaults."""
+    if "bar_style" not in conf:  # migrate the old boolean "bar_color" setting
+        conf["bar_style"] = "dot" if conf.get("bar_color", True) else "off"
+    for k, v in DEFAULT_CONF.items():
+        if k != "tickers":
+            conf.setdefault(k, v)
+    for k in ("show_total", "alerts", "div_alerts"):
+        if not isinstance(conf[k], bool):
+            conf[k] = DEFAULT_CONF[k]
+    if conf["bar_style"] not in ("dot", "replace", "off"):
+        conf["bar_style"] = DEFAULT_CONF["bar_style"]
+    conf["alert_pct"] = clean_num(conf["alert_pct"], DEFAULT_CONF["alert_pct"], positive=True)
+    if conf["sound"] is not None and not isinstance(conf["sound"], str):
+        conf["sound"] = DEFAULT_CONF["sound"]
+    conf["tickers"] = [t for t in conf["tickers"]
+                       if isinstance(t, dict) and SYMBOL_RE.match(str(t.get("sym", "")))]
+    for t in conf["tickers"]:
+        t.pop("shift", None)  # leftover of an earlier version of the bar-format setting
+        t["icon"] = clean_text(t.get("icon") or t["sym"]) or t["sym"]
+        t["qty"] = clean_num(t.get("qty"))
+        t["cost"] = clean_num(t.get("cost"))
+        t["bar"] = t["bar"] if isinstance(t.get("bar"), bool) else True
+        t["interval"] = t.get("interval") if is_num(t.get("interval")) and t["interval"] > 0 else None
+        t["alerts"] = clean_alerts(t.get("alerts"))
+    return conf
 
 
 def load_conf():
     conf = load_json(CONF, None)
     if not isinstance(conf, dict) or not isinstance(conf.get("tickers"), list):
-        conf = json.loads(json.dumps(DEFAULT_CONF))
+        conf = copy.deepcopy(DEFAULT_CONF)
         save_json(CONF, conf)
-    if "bar_style" not in conf:  # migrate the old boolean "bar_color" setting
-        conf["bar_style"] = "dot" if conf.get("bar_color", True) else "off"
-    for k, v in DEFAULT_CONF.items():
-        conf.setdefault(k, v)
-    conf["tickers"] = [t for t in conf["tickers"]
-                       if isinstance(t, dict) and SYMBOL_RE.match(str(t.get("sym", "")))]
-    for t in conf["tickers"]:
-        t.setdefault("cost", 0)
-        t.setdefault("alerts", [])
-        t.pop("shift", None)  # leftover of an earlier version of the bar-format setting
-        t["icon"] = clean_text(t.get("icon") or t["sym"]) or t["sym"]
-    set_lang(conf)
+    set_lang(clean_conf(conf))
     return conf
 
 
@@ -457,13 +532,13 @@ def get_chart(symbol, params):
             return json.loads(out)["chart"]["result"][0]
         except subprocess.CalledProcessError as e:
             if e.returncode in NET_CODES:
-                last = FetchError(tr("no network"), True)
+                raise FetchError(tr("no network"), True) from e  # the other host is just as unreachable
             elif e.returncode == 22:
                 last = FetchError(tr("Yahoo rejected the request (rate limit?), retrying in 5 min"))
             else:
                 last = FetchError(tr("curl error {code}", code=e.returncode))
-        except subprocess.TimeoutExpired:
-            last = FetchError(tr("timeout"), True)
+        except subprocess.TimeoutExpired as e:
+            raise FetchError(tr("timeout"), True) from e
         except Exception as e:
             last = data_error(e)
     raise last
@@ -655,7 +730,7 @@ def install_release(tag):
     tmp = os.path.join(os.path.dirname(SCRIPT), "." + os.path.basename(SCRIPT) + ".new")  # hidden: SwiftBar skips it
     with open(tmp, "wb") as f:
         f.write(data)
-    os.chmod(tmp, 0o755)
+    os.chmod(tmp, 0o755)  # noqa: S103 - the plugin must stay executable for SwiftBar
     try:
         os.makedirs(os.path.dirname(BACKUP), exist_ok=True)  # kept outside the plugin folder: SwiftBar runs files there
         shutil.copy2(SCRIPT, BACKUP)
@@ -720,6 +795,7 @@ def handle(args):
     conf = load_conf()
     cmd = args[0]
     sym = args[1] if len(args) > 1 else None
+    opt = args[2] if len(args) > 2 else ""   # a malformed command line must never crash the handler
     t = find(conf, sym) if sym else None
 
     if cmd == "set_style" and sym in ("dot", "replace", "off"):
@@ -765,15 +841,18 @@ def handle(args):
     elif cmd == "bar_fmt" and t:
         e = (load_json(CACHE, {}) or {}).get(sym)
         price = e["price"] if isinstance(e, dict) and "price" in e else 0
-        if args[2] == "auto":
+        if opt == "auto":
             t["fmt"] = None
-        else:
+        elif opt in ("-1", "1"):
             now = t.get("fmt") if t.get("fmt") in BAR_MODES else auto_mode(price)
-            t["fmt"] = BAR_MODES[max(0, min(len(BAR_MODES) - 1, BAR_MODES.index(now) + int(args[2])))]
+            t["fmt"] = BAR_MODES[max(0, min(len(BAR_MODES) - 1, BAR_MODES.index(now) + int(opt)))]
     elif cmd == "toggle_bar" and t:
         t["bar"] = not t["bar"]
     elif cmd == "set_interval" and t:
-        t["interval"] = None if args[2] == "auto" else int(args[2])
+        if opt == "auto":
+            t["interval"] = None
+        elif opt.isdigit() and int(opt) > 0:
+            t["interval"] = int(opt)
     elif cmd == "add_alert" and t:
         e = (load_json(CACHE, {}) or {}).get(sym)
         has_price = isinstance(e, dict) and "price" in e
@@ -792,7 +871,7 @@ def handle(args):
             except ValueError:
                 message(tr("A full number is required, e.g. 40000"))
     elif cmd == "del_alert" and t:
-        i = int(args[2])
+        i = int(opt) if opt.isdigit() else -1
         if 0 <= i < len(t["alerts"]):
             del t["alerts"][i]
     elif cmd == "remove" and t:
@@ -820,9 +899,10 @@ def handle(args):
                         conf["tickers"][conf["tickers"].index(t)] = new
                     else:
                         conf["tickers"].append(new)
-                    cache = load_json(CACHE, {})
-                    cache[v] = entry
-                    save_json(CACHE, cache)
+                    with locked():
+                        cache = load_json(CACHE, {})
+                        cache[v] = entry
+                        save_json(CACHE, cache)
     elif cmd == "update":
         cache = load_json(CACHE, {})
         tag = (cache.get("_update") or {}).get("tag")
@@ -834,17 +914,25 @@ def handle(args):
                 message(tr("Update failed. Try again later or reinstall from github.com/{repo}", repo=REPO))
         return
     elif cmd == "refresh_now":
-        cache = load_json(CACHE, {})
-        for e in cache.values():
-            if isinstance(e, dict) and "ts" in e:
+        with locked():
+            cache = load_json(CACHE, {})
+            for e in cache.values():
+                if isinstance(e, dict) and "ts" in e:
+                    e["ts"] = 0
+            for e in (cache.get("_hist") or {}).values():
                 e["ts"] = 0
-        for e in (cache.get("_hist") or {}).values():
-            e["ts"] = 0
-        cache["_fail"] = {}
-        cache.pop("_update", None)  # also look for a new release again
-        save_json(CACHE, cache)
+            cache["_fail"] = {}
+            cache.pop("_update", None)  # also look for a new release again
+            save_json(CACHE, cache)
         return
-    save_json(CONF, conf)
+    with locked():
+        if cmd not in ("add_alert", "del_alert"):
+            # a refresh may have fired (and removed) price alerts while a dialog was open: keep its result
+            current = {x["sym"]: x for x in load_conf()["tickers"]}
+            for x in conf["tickers"]:
+                if x["sym"] in current:
+                    x["alerts"] = current[x["sym"]]["alerts"]
+        save_json(CONF, conf)
 
 
 def act(*args):
@@ -861,6 +949,20 @@ def dict_of(cache, key):
     return cache[key]
 
 
+def fetch_all(fn, syms):
+    """Run fn(sym) for every symbol concurrently; returns {sym: result or FetchError}, in the order of `syms`."""
+    def one(sym):
+        try:
+            return fn(sym)
+        except FetchError as e:
+            return e
+
+    if len(syms) < 2:
+        return {sym: one(sym) for sym in syms}
+    with ThreadPoolExecutor(max_workers=min(len(syms), MAX_PARALLEL)) as pool:
+        return dict(zip(syms, pool.map(one, syms)))
+
+
 def render():
     conf = load_conf()
     cache = load_json(CACHE, {})
@@ -871,11 +973,14 @@ def render():
     fresh = set()
     conf_dirty = False
     syms = [t["sym"] for t in conf["tickers"]]
-    for store in (fails, hist, hfails):
+    changed = set()   # (store, sym) pairs this run modified: only these are merged into the file at the end
+    for name, store in (("_fail", fails), ("_hist", hist), ("_hfail", hfails)):
         for k in [k for k in store if k not in syms]:
             del store[k]
+            changed.add((name, k))
 
-    # --- refresh prices (respecting per-ticker intervals and the back-off after failures) ---
+    # --- refresh prices (respecting per-ticker intervals and the back-off after failures), concurrently ---
+    due = []
     for t in conf["tickers"]:
         sym = t["sym"]
         entry = cache.get(sym) if isinstance(cache.get(sym), dict) else None
@@ -883,15 +988,19 @@ def render():
             continue
         if sym in fails and now - fails[sym]["ts"] < FAIL_BACKOFF:
             continue
-        try:
-            cache[sym] = fetch(sym)
+        due.append(sym)
+    for sym, res in fetch_all(fetch, due).items():
+        if isinstance(res, FetchError):
+            fails[sym] = {"ts": now, "err": str(res), "net": res.net}
+        else:
+            cache[sym] = res
             fresh.add(sym)
             fails.pop(sym, None)
-        except FetchError as e:
-            fails[sym] = {"ts": now, "err": str(e), "net": e.net}
+        changed.add(("_fail", sym))
 
     # --- refresh yearly data and dividends (every 6 hours) ---
     new_divs = []
+    due = []
     for t in conf["tickers"]:
         sym = t["sym"]
         h = hist.get(sym)
@@ -901,19 +1010,24 @@ def render():
             continue
         if sym not in cache or not isinstance(cache.get(sym), dict):
             continue
-        try:
-            nh = fetch_hist(sym)
+        due.append(sym)
+    by_sym = {t["sym"]: t for t in conf["tickers"]}
+    for sym, nh in fetch_all(fetch_hist, due).items():
+        h = hist.get(sym)
+        if isinstance(nh, FetchError):
+            hfails[sym] = now
+        else:
             if h is not None and nh["divs"]:
                 old_last = max([d[0] for d in h.get("divs", [])] or [0])
-                new_divs += [(t, d) for d in nh["divs"] if d[0] > old_last]
+                new_divs += [(by_sym[sym], d) for d in nh["divs"] if d[0] > old_last]
             hist[sym] = nh
             hfails.pop(sym, None)
-        except FetchError:
-            hfails[sym] = now
+        changed.update((("_hist", sym), ("_hfail", sym)))
 
     # --- new plugin release (at most every 6 hours) ---
     upd = dict_of(cache, "_update")
-    if now - upd.get("ts", 0) >= UPDATE_EVERY:
+    upd_checked = now - upd.get("ts", 0) >= UPDATE_EVERY
+    if upd_checked:
         upd["ts"] = now
         try:
             upd["tag"] = fetch_latest_tag()
@@ -926,6 +1040,7 @@ def render():
     alerts = cache.get("_alerts") if isinstance(cache.get("_alerts"), dict) else {}
     today = datetime.now().strftime("%Y-%m-%d")
     alerts = {k: v for k, v in alerts.items() if v == today}
+    fired, resolved = set(), {}   # alert changes to merge into the config file (see below)
     for t in conf["tickers"]:
         e = cache.get(t["sym"])
         if t["sym"] not in fresh or not isinstance(e, dict):
@@ -943,12 +1058,14 @@ def render():
         for al in t["alerts"]:
             if not al.get("dir"):  # direction not known yet: derive it from the current price
                 al["dir"] = "above" if al["price"] >= e["price"] else "below"
+                resolved[(t["sym"], al["price"])] = al["dir"]
                 conf_dirty = True
             hit = e["price"] >= al["price"] if al["dir"] == "above" else e["price"] <= al["price"]
             if hit:
                 notify(tr("{icon} {sym} reached {price}", icon=t["icon"], sym=t["sym"],
                           price=fmt_price(al["price"], e["cur"])),
                        tr("Now {price}", price=fmt_price(e["price"], e["cur"])))
+                fired.add((t["sym"], al["price"]))
                 conf_dirty = True
             else:
                 left.append(al)
@@ -958,10 +1075,31 @@ def render():
             extra = tr(" · ≈ {v} on your position", v=fmt_price(d[1] * t["qty"])) if t["qty"] > 0 else ""
             notify(tr("{icon} {sym}: new dividend", icon=t["icon"], sym=t["sym"]),
                    tr("{amt} per share{extra}", amt=fmt_price(d[1]), extra=extra))
-    if conf_dirty:
-        save_json(CONF, conf)
     cache["_alerts"] = alerts
-    save_json(CACHE, cache)
+    with locked():  # merge into whatever a menu click wrote meanwhile instead of overwriting it
+        if conf_dirty:
+            disk = load_conf()
+            for t in disk["tickers"]:
+                t["alerts"] = [dict(a, dir=a["dir"] or resolved.get((t["sym"], a["price"])))
+                               for a in t["alerts"] if (t["sym"], a["price"]) not in fired]
+            save_json(CONF, disk)
+        merged = load_json(CACHE, {})
+        if not isinstance(merged, dict):
+            merged = {}
+        for sym in fresh:
+            merged[sym] = cache[sym]
+        for name, store in (("_fail", fails), ("_hist", hist), ("_hfail", hfails)):
+            target = dict_of(merged, name)
+            for kind, sym in changed:
+                if kind == name:
+                    if sym in store:
+                        target[sym] = store[sym]
+                    else:
+                        target.pop(sym, None)
+        merged["_alerts"] = alerts
+        if upd_checked:
+            merged["_update"] = upd
+        save_json(CACHE, merged)
 
     # --- helpers ---
     def entry_of(t):
@@ -1136,7 +1274,7 @@ def render():
         base = (mode or auto_mode(e["price"])) if e else "int"
         i = BAR_MODES.index(base)
 
-        def pv(d):
+        def pv(d, e=e, i=i):
             return fmt_bar(e["price"], BAR_MODES[max(0, min(len(BAR_MODES) - 1, i + d))]) if e else "—"
 
         print(f"----{tr('◀ Fewer digits: {v}', v=pv(-1))} | {act('bar_fmt', sym, -1)}")
