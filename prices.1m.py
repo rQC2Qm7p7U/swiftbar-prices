@@ -54,7 +54,8 @@ SOUNDS = ["Glass", "Ping", "Hero", "Funk", "Submarine", "Sosumi", "Basso", "Blow
 CUR = {"USD": "$", "EUR": "€", "GBP": "£"}
 
 # ---------- localization ----------
-# English strings are the keys; Russian ("ru"), Serbian Latin ("sr") and Romanian ("ro") translations are looked up by language.
+# English strings are the keys; Russian ("ru"), Serbian Latin ("sr") and Romanian ("ro")
+# translations are looked up by language.
 RU = {
     "Prices": "Курсы", "Cancel": "Отмена", "OK": "OK", "Remove": "Удалить",
     "no network": "нет сети", "timeout": "таймаут",
@@ -138,7 +139,8 @@ SR = {
         "Yahoo je odbio zahtev (moguće ograničenje), ponovni pokušaj za 5 min",
     "curl error {code}": "curl greška {code}", "data error ({kind})": "greška u podacima ({kind})",
     "1 min": "1 min", "5 min": "5 min", "15 min": "15 min", "1 hour": "1 sat", "4 hours": "4 sata",
-    "Market open": "Tržište je otvoreno", "Pre-market": "Trgovanje pre otvaranja", "Post-market": "Trgovanje posle zatvaranja",
+    "Market open": "Tržište je otvoreno", "Pre-market": "Trgovanje pre otvaranja",
+    "Post-market": "Trgovanje posle zatvaranja",
     "Market closed": "Tržište je zatvoreno", "Trades 24/7": "Trguje se 24/7",
     "Jan": "jan", "Feb": "feb", "Mar": "mar", "Apr": "apr", "May": "maj", "Jun": "jun",
     "Jul": "jul", "Aug": "avg", "Sep": "sep", "Oct": "okt", "Nov": "nov", "Dec": "dec",
