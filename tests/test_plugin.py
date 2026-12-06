@@ -1,4 +1,5 @@
 """Unit tests for the SwiftBar plugin. The network, notifications and sounds are mocked."""
+
 import contextlib
 import importlib.util
 import io
@@ -32,8 +33,13 @@ def live_chart(price, prev, instrument="ETF", currency="USD", state="closed"):
     if state in ("pre", "open", "post"):
         periods["regular" if state == "open" else state] = {"start": now - 100, "end": now + 100}
     return {
-        "meta": {"regularMarketPrice": price, "chartPreviousClose": prev, "instrumentType": instrument,
-                 "currency": currency, "currentTradingPeriod": periods},
+        "meta": {
+            "regularMarketPrice": price,
+            "chartPreviousClose": prev,
+            "instrumentType": instrument,
+            "currency": currency,
+            "currentTradingPeriod": periods,
+        },
         "indicators": {"quote": [{"close": [price - 0.5, None]}]},
     }
 
@@ -45,8 +51,11 @@ def hist_chart():
     highs = [100.0] * 370
     highs[100] = 120.0
     divs = {str(i): {"amount": 0.5, "date": now - (i * 30 + 5) * 86400} for i in range(12)}
-    return {"timestamp": stamps, "indicators": {"quote": [{"close": closes, "high": highs}]},
-            "events": {"dividends": divs}}
+    return {
+        "timestamp": stamps,
+        "indicators": {"quote": [{"close": closes, "high": highs}]},
+        "events": {"dividends": divs},
+    }
 
 
 def make_key(directory, name="key"):
@@ -60,8 +69,9 @@ def sign(key, data, directory):
     f = os.path.join(directory, "payload")
     Path(f).write_bytes(data)
     Path(f + ".sig").unlink(missing_ok=True)
-    subprocess.run(["/usr/bin/ssh-keygen", "-Y", "sign", "-f", key, "-n", "swiftbar-prices", f],
-                   check=True, capture_output=True)
+    subprocess.run(
+        ["/usr/bin/ssh-keygen", "-Y", "sign", "-f", key, "-n", "swiftbar-prices", f], check=True, capture_output=True
+    )
     return Path(f + ".sig").read_bytes()
 
 
@@ -85,8 +95,9 @@ class UpdateTests(unittest.TestCase):
         data = code.encode()
         sig = sign(signed_with or self.key, (sig_of or code).encode(), self.dir)
         files = {self.pm.ASSET: data, self.pm.ASSET_SIG: sig}
-        patcher = mock.patch.object(self.pm, "curl_bytes",
-                                    side_effect=lambda url, limit=0: files[url.rsplit("/", 1)[1]])
+        patcher = mock.patch.object(
+            self.pm, "curl_bytes", side_effect=lambda url, limit=0: files[url.rsplit("/", 1)[1]]
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -123,15 +134,18 @@ class UpdateTests(unittest.TestCase):
     def test_signature_for_another_namespace_is_rejected(self):
         f = os.path.join(self.dir, "payload")
         Path(f).write_bytes(self.GOOD.encode())
-        subprocess.run(["/usr/bin/ssh-keygen", "-Y", "sign", "-f", self.key, "-n", "other", f],
-                       check=True, capture_output=True)
+        subprocess.run(
+            ["/usr/bin/ssh-keygen", "-Y", "sign", "-f", self.key, "-n", "other", f], check=True, capture_output=True
+        )
         files = {self.pm.ASSET: self.GOOD.encode(), self.pm.ASSET_SIG: Path(f + ".sig").read_bytes()}
         with mock.patch.object(self.pm, "curl_bytes", side_effect=lambda url, limit=0: files[url.rsplit("/", 1)[1]]):
             self.assert_rejected()
 
     def test_signed_but_broken_or_mismatched_files_are_rejected(self):
-        for code in ("#!/usr/bin/env python3\nthis is not python(\n",
-                     '#!/usr/bin/env python3\n__version__ = "1.0.0"\n'):  # version differs from the tag
+        for code in (
+            "#!/usr/bin/env python3\nthis is not python(\n",
+            '#!/usr/bin/env python3\n__version__ = "1.0.0"\n',
+        ):  # version differs from the tag
             self.release(code)
             self.assert_rejected()
 
@@ -147,6 +161,7 @@ class UpdateTests(unittest.TestCase):
         def api(names):
             body = {"tag_name": "v99.0.0", "assets": [{"name": n} for n in names]}
             return mock.patch.object(self.pm, "curl_bytes", return_value=json.dumps(body).encode())
+
         with api([self.pm.ASSET]):
             self.assertIsNone(self.pm.fetch_latest_tag())
         with api([self.pm.ASSET, self.pm.ASSET_SIG]):
@@ -154,8 +169,9 @@ class UpdateTests(unittest.TestCase):
 
     def test_embedded_release_key_is_a_valid_public_key(self):
         pm = load_plugin(self.dir)  # the real, unpatched key
-        r = subprocess.run(["/usr/bin/ssh-keygen", "-l", "-f", "/dev/stdin"], input=pm.RELEASE_PUBKEY.encode(),
-                           capture_output=True)
+        r = subprocess.run(
+            ["/usr/bin/ssh-keygen", "-l", "-f", "/dev/stdin"], input=pm.RELEASE_PUBKEY.encode(), capture_output=True
+        )
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
@@ -252,8 +268,7 @@ class FetchTests(unittest.TestCase):
         self.assertTrue(all(h[k] is not None for k in ("w", "m", "y")))
 
     def curl_failing(self, code):
-        return mock.patch.object(self.pm.subprocess, "run",
-                                 side_effect=subprocess.CalledProcessError(code, "curl"))
+        return mock.patch.object(self.pm.subprocess, "run", side_effect=subprocess.CalledProcessError(code, "curl"))
 
     def test_no_network_does_not_retry_the_second_host(self):
         for code in (6, 7, 28):
@@ -279,7 +294,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(run.call_count, len(self.pm.HOSTS))
 
     def test_fetch_all_runs_concurrently_and_keeps_errors(self):
-        barrier = threading.Barrier(3, timeout=5)   # only passes if all three run at the same time
+        barrier = threading.Barrier(3, timeout=5)  # only passes if all three run at the same time
 
         def fn(sym):
             barrier.wait()
@@ -309,7 +324,7 @@ class StorageTests(unittest.TestCase):
 
     def test_failed_save_keeps_the_old_file_and_cleans_up(self):
         self.pm.save_json(self.pm.CACHE, {"a": 1})
-        self.pm.save_json(self.pm.CACHE, {"bad": object()})   # not serializable
+        self.pm.save_json(self.pm.CACHE, {"bad": object()})  # not serializable
         self.assertEqual(json.loads(Path(self.pm.CACHE).read_text()), {"a": 1})
         self.assertEqual(os.listdir(os.path.dirname(self.pm.CACHE)), [os.path.basename(self.pm.CACHE)])
 
@@ -323,66 +338,140 @@ class StorageTests(unittest.TestCase):
             th.start()
         for th in threads:
             th.join()
-        json.loads(Path(self.pm.CACHE).read_text())   # valid JSON
+        json.loads(Path(self.pm.CACHE).read_text())  # valid JSON
         self.assertEqual(os.listdir(os.path.dirname(self.pm.CACHE)), [os.path.basename(self.pm.CACHE)])
 
     def test_lock_is_exclusive_and_times_out_instead_of_hanging(self):
         order = []
         with self.pm.locked():
+
             def other():
                 with self.pm.locked():
                     order.append("other")
+
             th = threading.Thread(target=other)
             th.start()
             time.sleep(0.2)
-            order.append("first")   # the second holder must still be waiting
+            order.append("first")  # the second holder must still be waiting
         th.join()
         self.assertEqual(order, ["first", "other"])
         with self.pm.locked():
             start = time.monotonic()
-            with self.pm.locked(timeout=0.2):   # lock is taken: give up and carry on
+            with self.pm.locked(timeout=0.2):  # lock is taken: give up and carry on
                 pass
             self.assertLess(time.monotonic() - start, 2)
 
     def test_hand_edited_config_with_wrong_types_is_sanitized(self):
         Path(self.pm.CONF).parent.mkdir(parents=True, exist_ok=True)
-        Path(self.pm.CONF).write_text(json.dumps({
-            "tickers": [
-                {"sym": "QQQI", "icon": 5, "qty": "5", "cost": None, "bar": None, "interval": "60",
-                 "alerts": [{"price": "x"}, {"price": -1}, {"price": 10, "dir": "sideways"}, "junk",
-                            {"price": 20, "dir": "below"}]},
-                {"sym": "BTC-USD", "qty": -3, "cost": float("nan"), "bar": False, "interval": 300, "alerts": 7},
-                "not a dict",
-            ],
-            "show_total": "yes", "alerts": 1, "alert_pct": "5", "bar_style": "weird", "sound": 3,
-        }))
+        Path(self.pm.CONF).write_text(
+            json.dumps(
+                {
+                    "tickers": [
+                        {
+                            "sym": "QQQI",
+                            "icon": 5,
+                            "qty": "5",
+                            "cost": None,
+                            "bar": None,
+                            "interval": "60",
+                            "alerts": [
+                                {"price": "x"},
+                                {"price": -1},
+                                {"price": 10, "dir": "sideways"},
+                                "junk",
+                                {"price": 20, "dir": "below"},
+                            ],
+                        },
+                        {"sym": "BTC-USD", "qty": -3, "cost": float("nan"), "bar": False, "interval": 300, "alerts": 7},
+                        "not a dict",
+                    ],
+                    "show_total": "yes",
+                    "alerts": 1,
+                    "alert_pct": "5",
+                    "bar_style": "weird",
+                    "sound": 3,
+                }
+            )
+        )
         conf = self.pm.load_conf()
         q, b = conf["tickers"]
         self.assertEqual((q["qty"], q["cost"], q["bar"], q["interval"]), (0, 0, True, None))
         self.assertEqual(q["alerts"], [{"dir": None, "price": 10}, {"dir": "below", "price": 20}])
         self.assertEqual((b["qty"], b["cost"], b["bar"], b["interval"], b["alerts"]), (0, 0, False, 300, []))
-        self.assertEqual((conf["show_total"], conf["alerts"], conf["alert_pct"], conf["bar_style"], conf["sound"]),
-                         (True, True, 5.0, "dot", "Glass"))
+        self.assertEqual(
+            (conf["show_total"], conf["alerts"], conf["alert_pct"], conf["bar_style"], conf["sound"]),
+            (True, True, 5.0, "dot", "Glass"),
+        )
 
     def test_valid_config_is_left_unchanged(self):
-        self.pm.save_json(self.pm.CONF, {
-            "tickers": [{"sym": "QQQI", "icon": "Ⓠ", "qty": 100, "cost": 50.5, "bar": True, "interval": 900,
-                         "alerts": [{"dir": "above", "price": 60}]}],
-            "lang": "en", "bar_style": "replace", "show_total": False, "alerts": False, "alert_pct": 3.5,
-            "div_alerts": False, "sound": None})
+        self.pm.save_json(
+            self.pm.CONF,
+            {
+                "tickers": [
+                    {
+                        "sym": "QQQI",
+                        "icon": "Ⓠ",
+                        "qty": 100,
+                        "cost": 50.5,
+                        "bar": True,
+                        "interval": 900,
+                        "alerts": [{"dir": "above", "price": 60}],
+                    }
+                ],
+                "lang": "en",
+                "bar_style": "replace",
+                "show_total": False,
+                "alerts": False,
+                "alert_pct": 3.5,
+                "div_alerts": False,
+                "sound": None,
+            },
+        )
         conf = self.pm.load_conf()
-        self.assertEqual(conf["tickers"][0], {"sym": "QQQI", "icon": "Ⓠ", "qty": 100, "cost": 50.5, "bar": True,
-                                              "interval": 900, "alerts": [{"dir": "above", "price": 60}]})
+        self.assertEqual(
+            conf["tickers"][0],
+            {
+                "sym": "QQQI",
+                "icon": "Ⓠ",
+                "qty": 100,
+                "cost": 50.5,
+                "bar": True,
+                "interval": 900,
+                "alerts": [{"dir": "above", "price": 60}],
+            },
+        )
         self.assertEqual((conf["bar_style"], conf["alert_pct"], conf["sound"]), ("replace", 3.5, None))
 
     def test_malformed_menu_commands_do_not_crash(self):
-        self.pm.save_json(self.pm.CONF, {"tickers": [
-            {"sym": "QQQI", "icon": "Q", "qty": 1, "cost": 0, "bar": True, "interval": None,
-             "alerts": [{"dir": "above", "price": 60}]}]})
-        for args in (["bar_fmt", "QQQI"], ["bar_fmt", "QQQI", "x"], ["set_interval", "QQQI"],
-                     ["set_interval", "QQQI", "abc"], ["set_interval", "QQQI", "-5"], ["del_alert", "QQQI"],
-                     ["del_alert", "QQQI", "x"], ["del_alert", "QQQI", "-1"], ["del_alert", "QQQI", "99"],
-                     ["nope"], ["set_qty"]):
+        self.pm.save_json(
+            self.pm.CONF,
+            {
+                "tickers": [
+                    {
+                        "sym": "QQQI",
+                        "icon": "Q",
+                        "qty": 1,
+                        "cost": 0,
+                        "bar": True,
+                        "interval": None,
+                        "alerts": [{"dir": "above", "price": 60}],
+                    }
+                ]
+            },
+        )
+        for args in (
+            ["bar_fmt", "QQQI"],
+            ["bar_fmt", "QQQI", "x"],
+            ["set_interval", "QQQI"],
+            ["set_interval", "QQQI", "abc"],
+            ["set_interval", "QQQI", "-5"],
+            ["del_alert", "QQQI"],
+            ["del_alert", "QQQI", "x"],
+            ["del_alert", "QQQI", "-1"],
+            ["del_alert", "QQQI", "99"],
+            ["nope"],
+            ["set_qty"],
+        ):
             self.pm.handle(args)
         t = self.pm.load_conf()["tickers"][0]
         self.assertEqual((t["interval"], t.get("fmt"), len(t["alerts"])), (None, None, 1))
@@ -423,11 +512,23 @@ class RenderTests(unittest.TestCase):
         conf = {
             "tickers": [
                 {"sym": "QQQI", "icon": "Ⓠ", "qty": 100, "cost": 50.5, "bar": True, "interval": None, "alerts": []},
-                {"sym": "BTC-USD", "icon": "₿", "qty": 0.25, "cost": 30000, "bar": True, "interval": None,
-                 "alerts": []},
+                {
+                    "sym": "BTC-USD",
+                    "icon": "₿",
+                    "qty": 0.25,
+                    "cost": 30000,
+                    "bar": True,
+                    "interval": None,
+                    "alerts": [],
+                },
             ],
-            "lang": "en", "bar_style": "dot", "show_total": True, "alerts": False, "alert_pct": 5.0,
-            "div_alerts": False, "sound": None,
+            "lang": "en",
+            "bar_style": "dot",
+            "show_total": True,
+            "alerts": False,
+            "alert_pct": 5.0,
+            "div_alerts": False,
+            "sound": None,
         }
         conf.update(overrides)
         Path(self.pm.CONF).parent.mkdir(parents=True, exist_ok=True)
@@ -441,7 +542,7 @@ class RenderTests(unittest.TestCase):
 
     def test_price_requests_run_in_parallel(self):
         self.write_conf()
-        barrier = threading.Barrier(2, timeout=5)   # both tickers must be requested at the same time
+        barrier = threading.Barrier(2, timeout=5)  # both tickers must be requested at the same time
         inner = self.pm.get_chart.side_effect
 
         def chart(symbol, params):
@@ -456,13 +557,13 @@ class RenderTests(unittest.TestCase):
     def test_changes_made_during_a_refresh_are_not_overwritten(self):
         self.write_conf()
         conf = json.loads(Path(self.pm.CONF).read_text())
-        conf["tickers"][0]["alerts"] = [{"dir": "above", "price": 45}]   # fires during this run
+        conf["tickers"][0]["alerts"] = [{"dir": "above", "price": 45}]  # fires during this run
         Path(self.pm.CONF).write_text(json.dumps(conf))
         inner = self.pm.get_chart.side_effect
         done = []
 
         def chart(symbol, params):
-            if "range=1d" in params and not done:   # a menu click lands while the requests are in flight
+            if "range=1d" in params and not done:  # a menu click lands while the requests are in flight
                 done.append(1)
                 edited = json.loads(Path(self.pm.CONF).read_text())
                 edited["tickers"][1]["icon"] = "B"
@@ -470,17 +571,25 @@ class RenderTests(unittest.TestCase):
                 Path(self.pm.CONF).write_text(json.dumps(edited))
                 Path(self.pm.CACHE).parent.mkdir(parents=True, exist_ok=True)
                 cache = json.loads(Path(self.pm.CACHE).read_text()) if os.path.exists(self.pm.CACHE) else {}
-                cache["NEW"] = {"price": 1, "prev": 1, "pct": 0, "kind": "stock", "state": "closed",
-                                "ext": None, "cur": "USD", "ts": time.time()}
+                cache["NEW"] = {
+                    "price": 1,
+                    "prev": 1,
+                    "pct": 0,
+                    "kind": "stock",
+                    "state": "closed",
+                    "ext": None,
+                    "cur": "USD",
+                    "ts": time.time(),
+                }
                 Path(self.pm.CACHE).write_text(json.dumps(cache))
             return inner(symbol, params)
 
         with mock.patch.object(self.pm, "get_chart", side_effect=chart):
             self.render()
         saved = json.loads(Path(self.pm.CONF).read_text())
-        self.assertEqual(saved["tickers"][1]["icon"], "B")                       # the click survived
-        self.assertEqual(saved["tickers"][0]["alerts"], [{"dir": "above", "price": 70}])   # 45 fired, 70 kept
-        self.assertIn("NEW", json.loads(Path(self.pm.CACHE).read_text()))        # foreign cache entries survive
+        self.assertEqual(saved["tickers"][1]["icon"], "B")  # the click survived
+        self.assertEqual(saved["tickers"][0]["alerts"], [{"dir": "above", "price": 70}])  # 45 fired, 70 kept
+        self.assertIn("NEW", json.loads(Path(self.pm.CACHE).read_text()))  # foreign cache entries survive
         self.assertEqual(len(self.notes), 1)
 
     def test_menu_click_keeps_alerts_removed_by_a_refresh(self):
@@ -489,7 +598,7 @@ class RenderTests(unittest.TestCase):
         conf["tickers"][0]["alerts"] = [{"dir": "above", "price": 45}]
         Path(self.pm.CONF).write_text(json.dumps(conf))
 
-        def slow_dialog(*a, **k):   # the refresh fires and removes the alert while the dialog is open
+        def slow_dialog(*a, **k):  # the refresh fires and removes the alert while the dialog is open
             self.render()
             return "7"
 
@@ -546,8 +655,13 @@ class RenderTests(unittest.TestCase):
         Path(self.pm.CACHE).unlink()
         self.assertEqual(self.render()[0], "Ⓠ 49.0   🔴 42.9")
         for state in ("pre", "post", "open"):
-            with mock.patch.object(self.pm, "get_chart", side_effect=lambda s, p, st=state: (
-                    hist_chart() if "range=1y" in p else live_chart(49.0, 50.1, state=st))):
+            with mock.patch.object(
+                self.pm,
+                "get_chart",
+                side_effect=lambda s, p, st=state: (
+                    hist_chart() if "range=1y" in p else live_chart(49.0, 50.1, state=st)
+                ),
+            ):
                 self.write_conf(show_total=False)
                 Path(self.pm.CACHE).unlink(missing_ok=True)
                 self.assertTrue(self.render()[0].startswith("🔴 Ⓠ 49.0"), state)
@@ -576,8 +690,7 @@ class RenderTests(unittest.TestCase):
         self.write_conf(alerts=True, alert_pct=5.0)
         self.render()  # BTC is -5.5% -> one notification
         self.assertEqual(len(self.notes), 1)
-        Path(self.pm.CACHE).write_text(json.dumps(
-            {"_alerts": json.loads(Path(self.pm.CACHE).read_text())["_alerts"]}))
+        Path(self.pm.CACHE).write_text(json.dumps({"_alerts": json.loads(Path(self.pm.CACHE).read_text())["_alerts"]}))
         self.render()
         self.assertEqual(len(self.notes), 1)
 
@@ -643,8 +756,9 @@ class RenderTests(unittest.TestCase):
     def test_malicious_ticker_and_icon_are_dropped_or_cleaned(self):
         self.write_conf()
         conf = json.loads(Path(self.pm.CONF).read_text())
-        conf["tickers"].append({"sym": 'EVIL" bash=/bin/sh', "icon": "x", "qty": 0, "cost": 0, "bar": True,
-                                "interval": None, "alerts": []})
+        conf["tickers"].append(
+            {"sym": 'EVIL" bash=/bin/sh', "icon": "x", "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []}
+        )
         conf["tickers"][0]["icon"] = 'Ⓠ | bash="/bin/sh" terminal=true'
         Path(self.pm.CONF).write_text(json.dumps(conf))
         text = "\n".join(self.render())

@@ -40,7 +40,7 @@ UA = "Mozilla/5.0"  # Yahoo rejects long browser-like User-Agent strings with HT
 GREEN, RED, GRAY = "#30B94D", "#E5484D", "#8E8E93"
 
 REPO = "rQC2Qm7p7U/swiftbar-prices"
-UPDATE_EVERY = 6 * 3600    # how often to look for a new release
+UPDATE_EVERY = 6 * 3600  # how often to look for a new release
 TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
 # Releases are signed offline with this ed25519 key (ssh-keygen -Y sign -n swiftbar-prices); the plugin only
 # installs a downloaded file whose signature verifies against it.
@@ -49,33 +49,48 @@ SIGN_PRINCIPAL = "release"
 RELEASE_PUBKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHLCyjKuBRVgpCcgVGB3ErHFweeKCNNGnKs/Q0nUc5cl"
 ASSET, ASSET_SIG = "prices.1m.py", "prices.1m.py.sig"
 
-HIST_EVERY = 6 * 3600      # how often to refresh the yearly data and dividends
-MAX_PARALLEL = 6           # simultaneous Yahoo requests
-FAIL_BACKOFF = 300         # pause after a failed price request
-HIST_BACKOFF = 3600        # pause after a failed history request
-NET_CODES = {6, 7, 28, 35, 52, 56}   # curl exit codes meaning "no network" / timeout
+HIST_EVERY = 6 * 3600  # how often to refresh the yearly data and dividends
+MAX_PARALLEL = 6  # simultaneous Yahoo requests
+FAIL_BACKOFF = 300  # pause after a failed price request
+HIST_BACKOFF = 3600  # pause after a failed history request
+NET_CODES = {6, 7, 28, 35, 52, 56}  # curl exit codes meaning "no network" / timeout
 
 DEFAULT_CONF = {
     "tickers": [
         {"sym": "QQQI", "icon": "Ⓠ", "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []},
         {"sym": "BTC-USD", "icon": "₿", "qty": 0, "cost": 0, "bar": True, "interval": None, "alerts": []},
     ],
-    "lang": "auto",       # "auto" (system language), "en", "ru", "sr" or "ro"
-    "bar_style": "dot",   # up/down indicator: "dot" (🟢 Ⓠ), "replace" (🟢 instead of the icon), "off"
-    "show_total": True,   # total portfolio value in the bar
-    "alerts": True,       # notifications for big daily moves
-    "alert_pct": 5.0,     # daily-move threshold, %
-    "div_alerts": True,   # notifications for new dividends
-    "sound": "Glass",     # notification sound (None = silent)
+    "lang": "auto",  # "auto" (system language), "en", "ru", "sr" or "ro"
+    "bar_style": "dot",  # up/down indicator: "dot" (🟢 Ⓠ), "replace" (🟢 instead of the icon), "off"
+    "show_total": True,  # total portfolio value in the bar
+    "alerts": True,  # notifications for big daily moves
+    "alert_pct": 5.0,  # daily-move threshold, %
+    "div_alerts": True,  # notifications for new dividends
+    "sound": "Glass",  # notification sound (None = silent)
 }
 INTERVALS = [60, 300, 900, 3600, 14400]
-SOUNDS = ["Glass", "Ping", "Hero", "Funk", "Submarine", "Sosumi", "Basso", "Blow", "Bottle",
-          "Frog", "Morse", "Pop", "Purr", "Tink"]
+SOUNDS = [
+    "Glass",
+    "Ping",
+    "Hero",
+    "Funk",
+    "Submarine",
+    "Sosumi",
+    "Basso",
+    "Blow",
+    "Bottle",
+    "Frog",
+    "Morse",
+    "Pop",
+    "Purr",
+    "Tink",
+]
 CUR = {"USD": "$", "EUR": "€", "GBP": "£"}
 
 # ---------- localization ----------
 # English strings are the keys; Russian ("ru"), Serbian Latin ("sr") and Romanian ("ro")
 # translations are looked up by language.
+# fmt: off
 RU = {
     "Prices": "Курсы", "Cancel": "Отмена", "OK": "OK", "Remove": "Удалить",
     "no network": "нет сети", "timeout": "таймаут",
@@ -350,6 +365,7 @@ RO = {
         "Nu s-au putut obține date pentru „{sym}”. Verificați simbolul pe finance.yahoo.com",
 }
 TRANSLATIONS = {"ru": RU, "sr": SR, "ro": RO}
+# fmt: on
 LANGS = ("en", "ru", "sr", "ro")
 _LANG = "en"
 _SYSTEM_LANG = None
@@ -361,8 +377,9 @@ def system_lang():
     if _SYSTEM_LANG is None:
         _SYSTEM_LANG = "en"
         try:
-            out = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLanguages"],
-                                 capture_output=True, text=True, timeout=3).stdout
+            out = subprocess.run(
+                ["/usr/bin/defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=3
+            ).stdout
             m = re.search(r'\(\s*"?([A-Za-z]{2,3})', out)
             if m and m.group(1).lower() in ("ru", "sr", "ro"):
                 _SYSTEM_LANG = m.group(1).lower()
@@ -389,7 +406,7 @@ SYMBOL_RE = re.compile(r"^[A-Z0-9.\-=^]{1,20}$")
 
 def clean_text(s, limit=12):
     """Strip characters that could break or inject into SwiftBar menu lines."""
-    s = "".join(ch for ch in str(s) if ch.isprintable() and ch not in '|"\'\\')
+    s = "".join(ch for ch in str(s) if ch.isprintable() and ch not in "|\"'\\")
     return s.strip()[:limit]
 
 
@@ -485,8 +502,7 @@ def clean_conf(conf):
     conf["alert_pct"] = clean_num(conf["alert_pct"], DEFAULT_CONF["alert_pct"], positive=True)
     if conf["sound"] is not None and not isinstance(conf["sound"], str):
         conf["sound"] = DEFAULT_CONF["sound"]
-    conf["tickers"] = [t for t in conf["tickers"]
-                       if isinstance(t, dict) and SYMBOL_RE.match(str(t.get("sym", "")))]
+    conf["tickers"] = [t for t in conf["tickers"] if isinstance(t, dict) and SYMBOL_RE.match(str(t.get("sym", "")))]
     for t in conf["tickers"]:
         t.pop("shift", None)  # leftover of an earlier version of the bar-format setting
         t["icon"] = clean_text(t.get("icon") or t["sym"]) or t["sym"]
@@ -525,9 +541,24 @@ def get_chart(symbol, params):
         url = f"https://{host}/v8/finance/chart/{q}?{params}"
         try:
             out = subprocess.run(
-                ["/usr/bin/curl", "-s", "-f", "-m", "10", "--proto", "=https",
-                 "--max-filesize", "5000000", "-A", UA, url],
-                capture_output=True, text=True, timeout=15, check=True,
+                [
+                    "/usr/bin/curl",
+                    "-s",
+                    "-f",
+                    "-m",
+                    "10",
+                    "--proto",
+                    "=https",
+                    "--max-filesize",
+                    "5000000",
+                    "-A",
+                    UA,
+                    url,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=True,
             ).stdout
             return json.loads(out)["chart"]["result"][0]
         except subprocess.CalledProcessError as e:
@@ -563,9 +594,14 @@ def fetch(symbol):
                 closes = [x for x in res["indicators"]["quote"][0].get("close", []) if x is not None]
                 ext = closes[-1] if closes else None
         return {
-            "price": price, "prev": prev, "pct": (price - prev) / prev * 100 if prev else 0.0,
-            "kind": kind, "state": state, "ext": ext,
-            "cur": clean_currency(meta.get("currency")), "ts": now,
+            "price": price,
+            "prev": prev,
+            "pct": (price - prev) / prev * 100 if prev else 0.0,
+            "kind": kind,
+            "state": state,
+            "ext": ext,
+            "cur": clean_currency(meta.get("currency")),
+            "ts": now,
         }
     except Exception as e:
         raise data_error(e) from e
@@ -592,9 +628,12 @@ def fetch_hist(symbol):
         raw_divs = (res.get("events", {}).get("dividends", {}) or {}).values()
         divs = sorted([d["date"], d["amount"]] for d in raw_divs)
         return {
-            "w": ref(7), "m": ref(30), "y": ref(365, 340),
+            "w": ref(7),
+            "m": ref(30),
+            "y": ref(365, 340),
             "hi": max([h for h in highs if h is not None] or [0]) or None,
-            "divs": divs, "ts": now,
+            "divs": divs,
+            "ts": now,
         }
     except Exception as e:
         raise data_error(e) from e
@@ -621,7 +660,7 @@ def fmt_bar_price(p):
     return f"{p:,.4f}" if p < 1 else f"{p:,.1f}"
 
 
-BAR_MODES = ["k", "int", "full"]   # 44.8k  >  44,767  >  44,767.58
+BAR_MODES = ["k", "int", "full"]  # 44.8k  >  44,767  >  44,767.58
 
 
 def auto_mode(p):
@@ -675,8 +714,13 @@ def interval_name(secs):
     return tr(names[secs]) if secs in names else f"{secs} s"
 
 
-STATE_LABEL = {"open": "Market open", "pre": "Pre-market", "post": "Post-market",
-               "closed": "Market closed", "24/7": "Trades 24/7"}
+STATE_LABEL = {
+    "open": "Market open",
+    "pre": "Pre-market",
+    "post": "Post-market",
+    "closed": "Market closed",
+    "24/7": "Trades 24/7",
+}
 
 
 # ---------- updates ----------
@@ -686,8 +730,23 @@ def version_tuple(v):
 
 
 def curl_bytes(url, limit=1000000):
-    cmd = ["/usr/bin/curl", "-s", "-f", "-L", "-m", "10", "--proto", "=https", "--proto-redir", "=https",
-           "--max-filesize", str(limit), "-A", UA, url]
+    cmd = [
+        "/usr/bin/curl",
+        "-s",
+        "-f",
+        "-L",
+        "-m",
+        "10",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-filesize",
+        str(limit),
+        "-A",
+        UA,
+        url,
+    ]
     return subprocess.run(cmd, capture_output=True, timeout=15, check=True).stdout
 
 
@@ -708,8 +767,24 @@ def verify_signature(data, sig):
             f.write(f'{SIGN_PRINCIPAL} namespaces="{SIGN_NAMESPACE}" {RELEASE_PUBKEY}\n')
         with open(sigfile, "wb") as f:
             f.write(sig)
-        r = subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", signers, "-I", SIGN_PRINCIPAL,
-                            "-n", SIGN_NAMESPACE, "-s", sigfile], input=data, capture_output=True, timeout=15)
+        r = subprocess.run(
+            [
+                "/usr/bin/ssh-keygen",
+                "-Y",
+                "verify",
+                "-f",
+                signers,
+                "-I",
+                SIGN_PRINCIPAL,
+                "-n",
+                SIGN_NAMESPACE,
+                "-s",
+                sigfile,
+            ],
+            input=data,
+            capture_output=True,
+            timeout=15,
+        )
         return r.returncode == 0
 
 
@@ -746,37 +821,47 @@ def esc(s):
 
 
 def ask(prompt, default=""):
-    script = (f'text returned of (display dialog "{esc(prompt)}" default answer "{esc(default)}" '
-              f'with title "{esc(tr("Prices"))}" buttons {{"{esc(tr("Cancel"))}", "OK"}} default button "OK")')
+    script = (
+        f'text returned of (display dialog "{esc(prompt)}" default answer "{esc(default)}" '
+        f'with title "{esc(tr("Prices"))}" buttons {{"{esc(tr("Cancel"))}", "OK"}} default button "OK")'
+    )
     r = subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else None
 
 
 def confirm(prompt, ok_label):
     cancel = tr("Cancel")
-    script = (f'display dialog "{esc(prompt)}" with title "{esc(tr("Prices"))}" '
-              f'buttons {{"{esc(cancel)}", "{esc(ok_label)}"}} default button "{esc(cancel)}"')
+    script = (
+        f'display dialog "{esc(prompt)}" with title "{esc(tr("Prices"))}" '
+        f'buttons {{"{esc(cancel)}", "{esc(ok_label)}"}} default button "{esc(cancel)}"'
+    )
     return subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True).returncode == 0
 
 
 def message(text):
-    subprocess.run(["/usr/bin/osascript", "-e",
-                    f'display dialog "{esc(text)}" with title "{esc(tr("Prices"))}" '
-                    'buttons {"OK"} default button "OK"'],
-                   capture_output=True)
+    subprocess.run(
+        [
+            "/usr/bin/osascript",
+            "-e",
+            f'display dialog "{esc(text)}" with title "{esc(tr("Prices"))}" buttons {{"OK"}} default button "OK"',
+        ],
+        capture_output=True,
+    )
 
 
 def play_sound(name):
     path = f"/System/Library/Sounds/{name}.aiff"
     if name and os.path.exists(path):
-        subprocess.Popen(["/usr/bin/afplay", path],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen(
+            ["/usr/bin/afplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+        )
 
 
 def notify(title, text):
-    subprocess.run(["/usr/bin/osascript", "-e",
-                    f'display notification "{esc(text)}" with title "{esc(title)}"'],
-                   capture_output=True)
+    subprocess.run(
+        ["/usr/bin/osascript", "-e", f'display notification "{esc(text)}" with title "{esc(title)}"'],
+        capture_output=True,
+    )
     play_sound(load_conf().get("sound"))
 
 
@@ -795,7 +880,7 @@ def handle(args):
     conf = load_conf()
     cmd = args[0]
     sym = args[1] if len(args) > 1 else None
-    opt = args[2] if len(args) > 2 else ""   # a malformed command line must never crash the handler
+    opt = args[2] if len(args) > 2 else ""  # a malformed command line must never crash the handler
     t = find(conf, sym) if sym else None
 
     if cmd == "set_style" and sym in ("dot", "replace", "off"):
@@ -819,16 +904,17 @@ def handle(args):
         except ValueError:
             message(tr("A number is required, e.g. 5"))
     elif cmd == "set_qty" and t:
-        v = ask(tr("How many {sym} do you hold? (empty or 0 = exclude from total)", sym=sym),
-                fmt_qty(t["qty"]) if t["qty"] else "")
+        v = ask(
+            tr("How many {sym} do you hold? (empty or 0 = exclude from total)", sym=sym),
+            fmt_qty(t["qty"]) if t["qty"] else "",
+        )
         if v is not None:
             try:
                 t["qty"] = max(parse_num(v), 0) if v else 0
             except ValueError:
                 message(tr("A number is required, e.g. 0.25"))
     elif cmd == "set_cost" and t:
-        v = ask(tr("Average buy price of {sym}, $ (empty = no P/L)", sym=sym),
-                fmt_qty(t["cost"]) if t["cost"] else "")
+        v = ask(tr("Average buy price of {sym}, $ (empty = no P/L)", sym=sym), fmt_qty(t["cost"]) if t["cost"] else "")
         if v is not None:
             try:
                 t["cost"] = max(parse_num(v), 0) if v else 0
@@ -857,8 +943,14 @@ def handle(args):
         e = (load_json(CACHE, {}) or {}).get(sym)
         has_price = isinstance(e, dict) and "price" in e
         now_txt = tr("Now: {price}\n", price=fmt_price(e["price"], e["cur"])) if has_price else ""
-        v = ask(tr("Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be "
-                   "notified when the price reaches it (from above or below).", sym=sym, now=now_txt))
+        v = ask(
+            tr(
+                "Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be "
+                "notified when the price reaches it (from above or below).",
+                sym=sym,
+                now=now_txt,
+            )
+        )
         if v:
             try:
                 level = parse_num(v)
@@ -951,6 +1043,7 @@ def dict_of(cache, key):
 
 def fetch_all(fn, syms):
     """Run fn(sym) for every symbol concurrently; returns {sym: result or FetchError}, in the order of `syms`."""
+
     def one(sym):
         try:
             return fn(sym)
@@ -973,7 +1066,7 @@ def render():
     fresh = set()
     conf_dirty = False
     syms = [t["sym"] for t in conf["tickers"]]
-    changed = set()   # (store, sym) pairs this run modified: only these are merged into the file at the end
+    changed = set()  # (store, sym) pairs this run modified: only these are merged into the file at the end
     for name, store in (("_fail", fails), ("_hist", hist), ("_hfail", hfails)):
         for k in [k for k in store if k not in syms]:
             del store[k]
@@ -1040,7 +1133,7 @@ def render():
     alerts = cache.get("_alerts") if isinstance(cache.get("_alerts"), dict) else {}
     today = datetime.now().strftime("%Y-%m-%d")
     alerts = {k: v for k, v in alerts.items() if v == today}
-    fired, resolved = set(), {}   # alert changes to merge into the config file (see below)
+    fired, resolved = set(), {}  # alert changes to merge into the config file (see below)
     for t in conf["tickers"]:
         e = cache.get(t["sym"])
         if t["sym"] not in fresh or not isinstance(e, dict):
@@ -1050,9 +1143,14 @@ def render():
             key = f"{t['sym']}|{'up' if e['pct'] > 0 else 'down'}"
             if key not in alerts:
                 alerts[key] = today
-                notify(f"{t['icon']} {t['sym']} {'▲' if e['pct'] > 0 else '▼'} {abs(e['pct']):.2f}%",
-                       tr("Price {price} (threshold {th}%)", price=fmt_price(e["price"], e["cur"]),
-                          th=f"{conf['alert_pct']:g}"))
+                notify(
+                    f"{t['icon']} {t['sym']} {'▲' if e['pct'] > 0 else '▼'} {abs(e['pct']):.2f}%",
+                    tr(
+                        "Price {price} (threshold {th}%)",
+                        price=fmt_price(e["price"], e["cur"]),
+                        th=f"{conf['alert_pct']:g}",
+                    ),
+                )
         # custom price levels (one-shot)
         left = []
         for al in t["alerts"]:
@@ -1062,9 +1160,15 @@ def render():
                 conf_dirty = True
             hit = e["price"] >= al["price"] if al["dir"] == "above" else e["price"] <= al["price"]
             if hit:
-                notify(tr("{icon} {sym} reached {price}", icon=t["icon"], sym=t["sym"],
-                          price=fmt_price(al["price"], e["cur"])),
-                       tr("Now {price}", price=fmt_price(e["price"], e["cur"])))
+                notify(
+                    tr(
+                        "{icon} {sym} reached {price}",
+                        icon=t["icon"],
+                        sym=t["sym"],
+                        price=fmt_price(al["price"], e["cur"]),
+                    ),
+                    tr("Now {price}", price=fmt_price(e["price"], e["cur"])),
+                )
                 fired.add((t["sym"], al["price"]))
                 conf_dirty = True
             else:
@@ -1073,15 +1177,20 @@ def render():
     if conf["div_alerts"]:
         for t, d in new_divs:
             extra = tr(" · ≈ {v} on your position", v=fmt_price(d[1] * t["qty"])) if t["qty"] > 0 else ""
-            notify(tr("{icon} {sym}: new dividend", icon=t["icon"], sym=t["sym"]),
-                   tr("{amt} per share{extra}", amt=fmt_price(d[1]), extra=extra))
+            notify(
+                tr("{icon} {sym}: new dividend", icon=t["icon"], sym=t["sym"]),
+                tr("{amt} per share{extra}", amt=fmt_price(d[1]), extra=extra),
+            )
     cache["_alerts"] = alerts
     with locked():  # merge into whatever a menu click wrote meanwhile instead of overwriting it
         if conf_dirty:
             disk = load_conf()
             for t in disk["tickers"]:
-                t["alerts"] = [dict(a, dir=a["dir"] or resolved.get((t["sym"], a["price"])))
-                               for a in t["alerts"] if (t["sym"], a["price"]) not in fired]
+                t["alerts"] = [
+                    dict(a, dir=a["dir"] or resolved.get((t["sym"], a["price"])))
+                    for a in t["alerts"]
+                    if (t["sym"], a["price"]) not in fired
+                ]
             save_json(CONF, disk)
         merged = load_json(CACHE, {})
         if not isinstance(merged, dict):
@@ -1168,25 +1277,43 @@ def render():
         h = hist.get(sym)
         if t["qty"] > 0:
             day = t["qty"] * (price - e["prev"])
-            print(tr("↳ Position: {qty} × {price} = {value}  ({day} today)", qty=fmt_qty(t["qty"]),
-                     price=fmt_price(price, cur), value=fmt_price(t["qty"] * price, cur),
-                     day=fmt_signed(day, cur)) + f" | {sub}")
+            print(
+                tr(
+                    "↳ Position: {qty} × {price} = {value}  ({day} today)",
+                    qty=fmt_qty(t["qty"]),
+                    price=fmt_price(price, cur),
+                    value=fmt_price(t["qty"] * price, cur),
+                    day=fmt_signed(day, cur),
+                )
+                + f" | {sub}"
+            )
         if t["cost"] > 0:
             pl_pct = (price / t["cost"] - 1) * 100
             pl = fmt_pct(pl_pct)
             if t["qty"] > 0:
                 pl = f"{fmt_signed(t['qty'] * (price - t['cost']), cur)} ({fmt_pct(pl_pct)})"
-            print(tr("↳ P/L: {pl} vs. average {cost}", pl=pl, cost=fmt_price(t["cost"], cur))
-                  + f" | size=12 color={GREEN if pl_pct >= 0 else RED}")
+            print(
+                tr("↳ P/L: {pl} vs. average {cost}", pl=pl, cost=fmt_price(t["cost"], cur))
+                + f" | size=12 color={GREEN if pl_pct >= 0 else RED}"
+            )
         if h:
-            per = [f"{tr(name)} {fmt_pct((price / h[k] - 1) * 100)}"
-                   for k, name in (("w", "week"), ("m", "month"), ("y", "year")) if h.get(k)]
+            per = [
+                f"{tr(name)} {fmt_pct((price / h[k] - 1) * 100)}"
+                for k, name in (("w", "week"), ("m", "month"), ("y", "year"))
+                if h.get(k)
+            ]
             if per:
                 print(f"↳ {'  ·  '.join(per)} | {sub}")
             if h.get("hi"):
                 hi = max(h["hi"], price)
-                print(tr("↳ From 52-week high: {pct} (high {hi})", pct=fmt_pct((price / hi - 1) * 100),
-                         hi=fmt_price(hi, cur)) + f" | {sub}")
+                print(
+                    tr(
+                        "↳ From 52-week high: {pct} (high {hi})",
+                        pct=fmt_pct((price / hi - 1) * 100),
+                        hi=fmt_price(hi, cur),
+                    )
+                    + f" | {sub}"
+                )
             divs = h.get("divs") or []
             if divs:
                 last_ts, last_amt = divs[-1]
@@ -1201,16 +1328,21 @@ def render():
                 print(f"{line} | {sub}")
                 if year:
                     s12 = sum(d[1] for d in year)
-                    line = tr("↳ Last 12 months: {total} per share, yield {y}", total=fmt_price(s12, cur),
-                              y=f"{s12 / price * 100:.1f}%")
+                    line = tr(
+                        "↳ Last 12 months: {total} per share, yield {y}",
+                        total=fmt_price(s12, cur),
+                        y=f"{s12 / price * 100:.1f}%",
+                    )
                     if t["qty"] > 0:
                         line += tr("  ·  ≈ {inc}/year on your position", inc=fmt_price(s12 * t["qty"], cur))
                     print(f"{line} | {sub}")
         label = tr(STATE_LABEL.get(e["state"], ""))
         if e["state"] in ("pre", "post") and e.get("ext"):
             ch = f"{(e['ext'] - price) / price * 100:+.2f}%"
-            print(tr("↳ {label}: {price} ({ch} vs. close)", label=label, price=fmt_price(e["ext"], cur), ch=ch)
-                  + f" | {sub}")
+            print(
+                tr("↳ {label}: {price} ({ch} vs. close)", label=label, price=fmt_price(e["ext"], cur), ch=ch)
+                + f" | {sub}"
+            )
         elif label:
             print(f"↳ {label} | {sub}")
         upd = datetime.fromtimestamp(e["ts"]).strftime("%H:%M")
@@ -1223,12 +1355,25 @@ def render():
         day = total - day_prev
         pct = day / day_prev * 100 if day_prev else 0
         print("---")
-        print(tr("Σ Total: {total}   {day} ({pct}) today", total=f"${total:,.2f}", day=fmt_signed(day),
-                 pct=f"{pct:+.2f}%") + f" | color={GREEN if day >= 0 else RED}")
+        print(
+            tr(
+                "Σ Total: {total}   {day} ({pct}) today",
+                total=f"${total:,.2f}",
+                day=fmt_signed(day),
+                pct=f"{pct:+.2f}%",
+            )
+            + f" | color={GREEN if day >= 0 else RED}"
+        )
         if basis > 0:
             pl = basis_value - basis
-            print(tr("Σ P/L: {pl} ({pct}) on positions with a buy price", pl=fmt_signed(pl),
-                     pct=fmt_pct(pl / basis * 100)) + f" | color={GREEN if pl >= 0 else RED}")
+            print(
+                tr(
+                    "Σ P/L: {pl} ({pct}) on positions with a buy price",
+                    pl=fmt_signed(pl),
+                    pct=fmt_pct(pl / basis * 100),
+                )
+                + f" | color={GREEN if pl >= 0 else RED}"
+            )
 
     # --- settings ---
     print("---")
@@ -1241,8 +1386,11 @@ def render():
         return " checked=true" if on else ""
 
     print("--" + tr("Up/down indicator in the bar"))
-    for key, name in (("dot", "🟢 Ⓠ 49.0 — dot before the icon"), ("replace", "🟢 49.0 — dot instead of the icon"),
-                      ("off", "Ⓠ 49.0 — no indicator")):
+    for key, name in (
+        ("dot", "🟢 Ⓠ 49.0 — dot before the icon"),
+        ("replace", "🟢 49.0 — dot instead of the icon"),
+        ("off", "Ⓠ 49.0 — no indicator"),
+    ):
         print(f"----{tr(name)} | {act('set_style', key)}" + chk(conf["bar_style"] == key))
     print(f"--{tr('Show total value in the bar')} | {act('toggle_total')}" + chk(conf["show_total"]))
     print(f"--{tr('Notifications for big daily moves')} | {act('toggle_alerts')}" + chk(conf["alerts"]))
@@ -1254,16 +1402,22 @@ def render():
     for snd in SOUNDS:
         print(f"----{snd} | {act('set_sound', snd)}" + chk(conf.get("sound") == snd))
     print("--🌐 Language")  # always English, so it is findable in any UI language
-    names = (("auto", tr("Auto (system)")), ("en", "English"), ("ru", "Русский"),
-             ("sr", "Srpski (latinica)"), ("ro", "Română"))
+    names = (
+        ("auto", tr("Auto (system)")),
+        ("en", "English"),
+        ("ru", "Русский"),
+        ("sr", "Srpski (latinica)"),
+        ("ro", "Română"),
+    )
     for key, name in names:
         print(f"----{name} | {act('set_lang', key)}" + chk(conf.get("lang", "auto") == key))
     print("-----")
     for t in conf["tickers"]:
         sym, e = t["sym"], entry_of(t)
         qty = fmt_qty(t["qty"]) if t["qty"] else tr("not set")
-        cost_label = (tr("Average buy price: {v} …", v=fmt_price(t["cost"])) if t["cost"]
-                      else tr("Average buy price: not set …"))
+        cost_label = (
+            tr("Average buy price: {v} …", v=fmt_price(t["cost"])) if t["cost"] else tr("Average buy price: not set …")
+        )
         print(f"--{t['icon']} {sym}")
         print(f"----{tr('Quantity: {v} …', v=qty)} | {act('set_qty', sym)}")
         print(f"----{cost_label} | {act('set_cost', sym)}")
@@ -1279,18 +1433,24 @@ def render():
 
         print(f"----{tr('◀ Fewer digits: {v}', v=pv(-1))} | {act('bar_fmt', sym, -1)}")
         print(f"----{tr('▶ More digits: {v}', v=pv(1))} | {act('bar_fmt', sym, 1)}")
-        print(f"----{tr('Bar price: auto ({v})', v=fmt_bar(e['price']) if e else '—')} | {act('bar_fmt', sym, 'auto')}"
-              + chk(mode is None))
+        print(
+            f"----{tr('Bar price: auto ({v})', v=fmt_bar(e['price']) if e else '—')} | {act('bar_fmt', sym, 'auto')}"
+            + chk(mode is None)
+        )
         print("----" + tr("Price alerts"))
         for i, al in enumerate(t["alerts"]):
             print(f"------{tr('Remove level {price}', price=fmt_price(al['price']))} | {act('del_alert', sym, i)}")
         print(f"------{tr('Add level …')} | {act('add_alert', sym)}")
         print("----" + tr("Refresh interval"))
-        print(f"------{tr('Auto (crypto — 1 min, stocks/ETFs — 1 hour)')} | {act('set_interval', sym, 'auto')}"
-              + chk(not t.get("interval")))
+        print(
+            f"------{tr('Auto (crypto — 1 min, stocks/ETFs — 1 hour)')} | {act('set_interval', sym, 'auto')}"
+            + chk(not t.get("interval"))
+        )
         for secs in INTERVALS:
-            print(f"------{tr('Every {name}', name=interval_name(secs))} | {act('set_interval', sym, secs)}"
-                  + chk(t.get("interval") == secs))
+            print(
+                f"------{tr('Every {name}', name=interval_name(secs))} | {act('set_interval', sym, secs)}"
+                + chk(t.get("interval") == secs)
+            )
         print(f"----{tr('Change ticker …')} | {act('change', sym)}")
         print(f"----{tr('Remove from list')} | {act('remove', sym)}")
     print("-----")
