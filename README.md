@@ -60,6 +60,31 @@ cd swiftbar-prices
 Open SwiftBar and choose `~/SwiftBarPlugins` as the plugin folder (or pass another folder to
 `install.sh`). To start SwiftBar at login, enable *Launch at Login* in its preferences.
 
+## Updating
+
+**From v1.3.0 on** the plugin updates itself: the menu shows the version (⚙︎ Settings → *Version*), and when a
+newer release is published, an **⬆ Update to vX.Y.Z …** item appears above *Settings*. Click it, confirm, and the
+plugin file is replaced (the previous version is kept in `~/.cache/swiftbar_prices.previous.py`). Your settings
+(`~/.config/swiftbar_prices.json`) are never touched. Updates are only installed if they carry a valid
+signature of the maintainer's key, see [SECURITY.md](SECURITY.md).
+
+**From an older version (before v1.3.0)** update once by hand; after that the button takes over.
+Download `prices.1m.py` from the [latest release](https://github.com/rQC2Qm7p7U/swiftbar-prices/releases/latest),
+put it into your SwiftBar plugin folder (default `~/SwiftBarPlugins`) replacing the old file, run
+`chmod +x ~/SwiftBarPlugins/prices.1m.py` and choose *Refresh All* in SwiftBar.
+
+To check the signature before installing (recommended), run this in Terminal; it installs the file only if the
+signature is valid:
+
+```sh
+cd "$(mktemp -d)"
+B=https://github.com/rQC2Qm7p7U/swiftbar-prices/releases/latest/download
+curl -fsSLO $B/prices.1m.py && curl -fsSLO $B/prices.1m.py.sig
+echo 'release namespaces="swiftbar-prices" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHLCyjKuBRVgpCcgVGB3ErHFweeKCNNGnKs/Q0nUc5cl' > signers
+ssh-keygen -Y verify -f signers -I release -n swiftbar-prices -s prices.1m.py.sig < prices.1m.py \
+  && install -m 755 prices.1m.py ~/SwiftBarPlugins/prices.1m.py
+```
+
 ## Usage
 
 Open the menu and go to **⚙︎ Settings**:
@@ -104,8 +129,8 @@ per-ticker intervals are applied on top of it.
 
 ## Privacy and security
 
-- All data stays on your Mac. The plugin only talks to Yahoo Finance over HTTPS (`curl`, HTTPS-only,
-  capped response size) and sends no identifiers, quantities or other personal data.
+- All data stays on your Mac. The plugin only talks to Yahoo Finance (prices) and GitHub (update check) over
+  HTTPS (`curl`, HTTPS-only, capped response size) and sends no identifiers, quantities or other personal data.
 - Config and cache files are created with owner-only permissions because they reveal your holdings.
 - Subprocesses are invoked with argument lists (never through a shell); user-supplied tickers, icons
   and values are validated or sanitized before they reach the menu or AppleScript.
