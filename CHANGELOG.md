@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- For tickers priced in another currency, the settings submenu showed the average buy price and the "Remove level"
+  entries in dollars, and the buy-price dialog said `$`. They now use the ticker's own currency.
+
+### Changed
+- Internal: constants are grouped together, the module docstring lists the sections of the file, the menu-command and
+  dialog sections are labelled, and comments that the formatter had moved around are back next to their code.
+
 ## [1.5.1] - 2026-12-06
 
 ### Security

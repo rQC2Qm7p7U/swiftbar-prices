@@ -9,7 +9,12 @@
 # <swiftbar.hideDisablePlugin>true</swiftbar.hideDisablePlugin>
 # <swiftbar.hideSwiftBar>true</swiftbar.hideSwiftBar>
 
-"""SwiftBar plugin: prices in the macOS menu bar. See README.md for details."""
+"""SwiftBar plugin: prices in the macOS menu bar. See README.md for details.
+
+The plugin is a single file (SwiftBar runs it as is, and updates replace it as one signed file). Its sections, in
+order: constants, data shapes, localization, sanitizing, logging, storage, data (Yahoo requests), formatting,
+updates, dialogs and notifications, menu commands, one run of the plugin (state, refreshing, notifications,
+saving) and menu rendering."""
 
 from __future__ import annotations
 
@@ -78,6 +83,17 @@ DEFAULT_CONF: dict[str, Any] = {
 }
 
 
+INTERVALS = [60, 300, 900, 3600, 14400]
+# fmt: off
+SOUNDS = [
+    "Glass", "Ping", "Hero", "Funk", "Submarine", "Sosumi", "Basso",
+    "Blow", "Bottle", "Frog", "Morse", "Pop", "Purr", "Tink",
+]
+# fmt: on
+SOUND_RE = re.compile(r"[A-Za-z0-9 _-]{1,40}")  # a file name in /System/Library/Sounds, never a path
+CUR = {"USD": "$", "EUR": "€", "GBP": "£"}
+
+
 # ---------- data shapes ----------
 class Alert(TypedDict):
     dir: str | None  # "above" / "below" / None (not known yet)
@@ -142,26 +158,6 @@ class Hist(TypedDict):
     divs: list[list[float]]  # [ex-date timestamp, amount]
     ts: float
 
-
-INTERVALS = [60, 300, 900, 3600, 14400]
-SOUNDS = [
-    "Glass",
-    "Ping",
-    "Hero",
-    "Funk",
-    "Submarine",
-    "Sosumi",
-    "Basso",
-    "Blow",
-    "Bottle",
-    "Frog",
-    "Morse",
-    "Pop",
-    "Purr",
-    "Tink",
-]
-SOUND_RE = re.compile(r"[A-Za-z0-9 _-]{1,40}")  # a file name in /System/Library/Sounds, never a path
-CUR = {"USD": "$", "EUR": "€", "GBP": "£"}
 
 # ---------- localization ----------
 # English strings are the keys; Russian ("ru"), Serbian Latin ("sr") and Romanian ("ro")
@@ -240,7 +236,8 @@ RU = {
     "How many {sym} do you hold? (empty or 0 = exclude from total)":
         "Сколько {sym} у вас? (пусто или 0 — не учитывать в сумме)",
     "A number is required, e.g. 0.25": "Нужно число, например 0.25",
-    "Average buy price of {sym}, $ (empty = no P/L)": "Средняя цена покупки {sym}, $ (пусто — не считать прибыль)",
+    "Average buy price of {sym}, {cur} (empty = no P/L)":
+        "Средняя цена покупки {sym}, {cur} (пусто — не считать прибыль)",
     "A number is required, e.g. 48.5": "Нужно число, например 48.5",
     "Icon for {sym} (a symbol or short text)": "Значок для {sym} (символ или короткий текст)",
     "Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be notified "
@@ -331,8 +328,8 @@ SR = {
     "How many {sym} do you hold? (empty or 0 = exclude from total)":
         "Koliko {sym} imate? (prazno ili 0 — ne uračunava se u ukupno)",
     "A number is required, e.g. 0.25": "Potreban je broj, na primer 0.25",
-    "Average buy price of {sym}, $ (empty = no P/L)":
-        "Prosečna kupovna cena {sym}, $ (prazno — bez dobiti/gubitka)",
+    "Average buy price of {sym}, {cur} (empty = no P/L)":
+        "Prosečna kupovna cena {sym}, {cur} (prazno — bez dobiti/gubitka)",
     "A number is required, e.g. 48.5": "Potreban je broj, na primer 48.5",
     "Icon for {sym} (a symbol or short text)": "Ikona za {sym} (simbol ili kratak tekst)",
     "Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be notified "
@@ -425,8 +422,8 @@ RO = {
     "How many {sym} do you hold? (empty or 0 = exclude from total)":
         "Câte unități de {sym} dețineți? (necompletat sau 0 — nu se include în total)",
     "A number is required, e.g. 0.25": "Este necesar un număr, de ex. 0.25",
-    "Average buy price of {sym}, $ (empty = no P/L)":
-        "Prețul mediu de cumpărare pentru {sym}, $ (necompletat — fără profit/pierdere)",
+    "Average buy price of {sym}, {cur} (empty = no P/L)":
+        "Prețul mediu de cumpărare pentru {sym}, {cur} (necompletat — fără profit/pierdere)",
     "A number is required, e.g. 48.5": "Este necesar un număr, de ex. 48.5",
     "Icon for {sym} (a symbol or short text)": "Pictogramă pentru {sym} (un simbol sau text scurt)",
     "Notify when {sym} reaches a price.\n{now}Enter the full price, e.g. 40000 — you will be notified "
@@ -944,7 +941,7 @@ def install_release(tag: str) -> None:
     os.replace(tmp, SCRIPT)
 
 
-# ---------- actions invoked from the menu ----------
+# ---------- dialogs and notifications ----------
 def esc(s: Any) -> str:
     """Escape a value for use inside an AppleScript string literal."""
     out = str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
@@ -1005,6 +1002,7 @@ def parse_num(s: str) -> float:
     return float(s.replace(",", ".").replace(" ", "").replace("$", ""))
 
 
+# ---------- menu commands ----------
 # Each menu command is a small function registered by a decorator. `@command` ones are `fn(conf, sym, opt)`;
 # `@ticker_command` ones need an existing ticker and are `fn(conf, t, opt)`. `sym` is the ticker or value named in
 # the menu line ("" if absent), `opt` the optional third argument.
@@ -1116,8 +1114,9 @@ def cmd_set_qty(conf: Conf, t: Ticker, opt: str) -> None:
 
 @ticker_command("set_cost")
 def cmd_set_cost(conf: Conf, t: Ticker, opt: str) -> None:
+    e = cached_entry(t["sym"])
     n = ask_number(
-        tr("Average buy price of {sym}, $ (empty = no P/L)", sym=t["sym"]),
+        tr("Average buy price of {sym}, {cur} (empty = no P/L)", sym=t["sym"], cur=e["cur"] if e else "USD"),
         fmt_qty(t["cost"]) if t["cost"] else "",
         tr("A number is required, e.g. 48.5"),
         allow_empty=True,
@@ -1286,6 +1285,7 @@ def handle(args: list[str]) -> None:
         save_json(CONF, conf)
 
 
+# ---------- menu actions (click handlers in the menu lines) ----------
 def menu_param(value: object) -> str:
     """A value for a SwiftBar `paramN="..."` attribute. SwiftBar has no escaping inside the quotes, so a quote,
     pipe, backslash or line break would end the attribute or the menu line (and could add attributes or lines of
@@ -1342,15 +1342,14 @@ class Run:
         self.upd = dict_of(self.cache, "_update")
         self.now = time.time()
         self.fresh: set[str] = set()  # tickers whose price was fetched in this run
-        self.changed: set[tuple[str, str]] = (
-            set()
-        )  # (store, sym) pairs this run modified: only these are merged into the file at the end
-        self.new_divs: list[
-            tuple[Ticker, list[float]]
-        ] = []  # (ticker, [ex-date, amount]) for dividends that appeared since the last history fetch
+        # (store, sym) pairs this run modified: only these are merged into the file at the end
+        self.changed: set[tuple[str, str]] = set()
+        # (ticker, [ex-date, amount]) for dividends that appeared since the last history fetch
+        self.new_divs: list[tuple[Ticker, list[float]]] = []
         self.alerts: dict[str, Any] = {}  # daily-move notifications already sent today
+        # price-level alert changes to merge into the config file: levels that fired, directions that were resolved
         self.fired: set[tuple[str, float]] = set()
-        self.resolved: dict[tuple[str, float], str] = {}  # price-level alert changes to merge into the config file
+        self.resolved: dict[tuple[str, float], str] = {}
         self.conf_dirty = False
         self.upd_checked = False
         syms = [t["sym"] for t in self.conf["tickers"]]
@@ -1745,8 +1744,9 @@ def print_ticker_settings(r: Run, t: Ticker) -> None:
     """The settings submenu of one ticker."""
     sym, e = t["sym"], r.entry_of(t)
     qty = fmt_qty(t["qty"]) if t["qty"] else tr("not set")
+    cur = e["cur"] if e else "USD"  # prices of a ticker are in its own currency
     cost_label = (
-        tr("Average buy price: {v} …", v=fmt_price(t["cost"])) if t["cost"] else tr("Average buy price: not set …")
+        tr("Average buy price: {v} …", v=fmt_price(t["cost"], cur)) if t["cost"] else tr("Average buy price: not set …")
     )
     print(f"--{t['icon']} {sym}")
     print(f"----{tr('Quantity: {v} …', v=qty)} | {act('set_qty', sym)}")
@@ -1769,7 +1769,7 @@ def print_ticker_settings(r: Run, t: Ticker) -> None:
     )
     print("----" + tr("Price alerts"))
     for n, al in enumerate(t["alerts"]):
-        print(f"------{tr('Remove level {price}', price=fmt_price(al['price']))} | {act('del_alert', sym, n)}")
+        print(f"------{tr('Remove level {price}', price=fmt_price(al['price'], cur))} | {act('del_alert', sym, n)}")
     print(f"------{tr('Add level …')} | {act('add_alert', sym)}")
     print("----" + tr("Refresh interval"))
     print(

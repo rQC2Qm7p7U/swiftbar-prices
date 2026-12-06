@@ -118,6 +118,18 @@ class CurrencyTests(unittest.TestCase):
         self.render()
         self.assertEqual(self.requests.count("EURUSD=X"), before)  # backs off after the failure
 
+    def test_settings_and_dialogs_use_the_currency_of_the_ticker(self):
+        t = ticker("SAP.DE", qty=10, cost=90)
+        t["alerts"] = [{"dir": "above", "price": 120}]
+        self.write_conf([t])
+        text = "\n".join(self.render())
+        self.assertIn("Average buy price: €90.00", text)
+        self.assertIn("Remove level €120.00", text)
+        self.assertNotIn("$90.00", text)
+        with mock.patch.object(self.pm, "ask", return_value=None) as ask:
+            self.pm.handle(["set_cost", "SAP.DE"])
+        self.assertIn("Average buy price of SAP.DE, EUR", ask.call_args[0][0])
+
     def test_refresh_now_expires_the_rates(self):
         self.write_conf([ticker("SAP.DE", qty=10)])
         self.render()
