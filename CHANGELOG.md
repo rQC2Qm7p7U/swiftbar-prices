@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-06
+
 ### Added
 - Tests for the menu commands, dialogs, Yahoo request errors and number formatting; CI reports coverage and fails
   below 90% (now 94%).
